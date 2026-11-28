@@ -117,19 +117,38 @@ public static class LaeleWin {
     if (IsIconic(h)) PostMessage(h, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
     return "1";
   }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct PE { public int dwSize, cntUsage, pid; public IntPtr heap; public int module, threads, ppid, prio, flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string exe; }
+  [DllImport("kernel32.dll")] static extern IntPtr CreateToolhelp32Snapshot(uint f, uint p);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr s, ref PE e);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr s, ref PE e);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  // Processos Discord*.exe (desktop, PTB, Canary) como "pid<TAB>ppid" por linha.
+  public static string Discord() {
+    var o = new List<string>();
+    var s = CreateToolhelp32Snapshot(2, 0);
+    var e = new PE(); e.dwSize = Marshal.SizeOf(typeof(PE));
+    for (var ok = Process32FirstW(s, ref e); ok; ok = Process32NextW(s, ref e))
+      if (e.exe.StartsWith("Discord", StringComparison.OrdinalIgnoreCase) && e.exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) o.Add(e.pid + "\t" + e.ppid);
+    CloseHandle(s);
+    return string.Join("\n", o);
+  }
 }`;
 
 let winHelper = null;
 let helperQueue = Promise.resolve();
+let helperIdle = null;
 
 // Uma pergunta por vez ao PowerShell fixo; a resposta termina em <<fim>>.
+// Fecha depois de 1 min sem uso (ocupa ~70 MB); a próxima pergunta abre de novo (~1 s).
 function askWindows(line) {
+  clearTimeout(helperIdle);
+  helperIdle = setTimeout(() => winHelper?.kill(), 60_000);
   if (!winHelper) {
     const script = [
       '[Console]::OutputEncoding = [Text.Encoding]::UTF8',
       `Add-Type -TypeDefinition @'\n${WIN_CS}\n'@`,
       'while ($null -ne ($l = [Console]::In.ReadLine())) {',
-      "  if ($l.StartsWith('restore ')) { [Console]::Out.Write([LaeleWin]::Restore([long]$l.Substring(8))) } else { [Console]::Out.Write([LaeleWin]::List()) }",
+      "  if ($l.StartsWith('restore ')) { [Console]::Out.Write([LaeleWin]::Restore([long]$l.Substring(8))) } elseif ($l -eq 'discord') { [Console]::Out.Write([LaeleWin]::Discord()) } else { [Console]::Out.Write([LaeleWin]::List()) }",
       '  [Console]::Out.Write("`n<<fim>>`n"); [Console]::Out.Flush()',
       '}',
     ].join('\n');
@@ -190,6 +209,8 @@ ipcMain.handle('list-sources', async () => {
     list = await listSourcesOther();
   }
   // A própria janela do laele viewer fica fora da lista (compara o HWND: o id de mídia dela termina em :1, o da lista em :0).
+  // Miniaturas de janelas que já fecharam não ficam acumulando.
+  for (const id of thumbs.keys()) if (!list.some((s) => s.id === id)) thumbs.delete(id);
   const own = win && `window:${win.getMediaSourceId().split(':')[1]}:`;
   return list.filter((s) => !own || !s.id.startsWith(own)).map((s) => ({ ...s, thumb: thumbs.get(s.id) }));
 });
@@ -352,12 +373,11 @@ let watchTimer = null;
 function listDiscordProcesses() {
   return new Promise((resolve) => {
     if (process.platform === 'win32') {
-      const ps = `Get-CimInstance Win32_Process -Filter "Name like 'Discord%.exe'" | Select-Object ProcessId,ParentProcessId | ConvertTo-Json -Compress`;
-      execFile('powershell.exe', ['-NoProfile', '-Command', ps], { timeout: 8000, windowsHide: true }, (err, out) => {
-        if (err) log('aviso', 'não consegui listar processos do Discord:', err.message);
-        if (err || !out.trim()) return resolve([]);
-        resolve([].concat(JSON.parse(out)).map((p) => ({ pid: p.ProcessId, ppid: p.ParentProcessId })));
-      });
+      // Pelo PowerShell fixo: sem abrir um PowerShell novo a cada 5 s quando o Discord está fechado.
+      askWindows('discord').then(
+        (out) => resolve(out ? out.split('\n').map((line) => { const [pid, ppid] = line.split('\t').map(Number); return { pid, ppid }; }) : []),
+        (err) => (log('aviso', 'não consegui listar processos do Discord:', err.message), resolve([]))
+      );
     } else {
       execFile('ps', ['-eo', 'pid=,ppid=,comm='], { timeout: 8000 }, (err, out) => {
         if (err) {
@@ -438,7 +458,7 @@ app.whenReady().then(() => {
     autoHideMenuBar: true,
     title: 'laele viewer',
     // Sem isso o Chromium freia os timers com a janela minimizada/atrás de outras e o vídeo para de ser enviado.
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false },
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, spellcheck: false },
   });
   win.loadFile('index.html');
   win.on('focus', () => (otherList = null));

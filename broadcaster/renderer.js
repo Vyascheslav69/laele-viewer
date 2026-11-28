@@ -232,8 +232,9 @@ renderQuality();
 
 // Bipe curto ao ligar (sobe) e ao desligar (desce) a transmissão, sem arquivo de som.
 // Toca só com a captura de som desligada: ela exclui o Discord e não consegue excluir o app junto.
-const beepCtx = new AudioContext();
+// Contexto só durante o bipe: um AudioContext aberto mantém o serviço de áudio do Chromium rodando (~60 MB).
 function beep(up) {
+  const beepCtx = new AudioContext();
   const t = beepCtx.currentTime;
   const osc = beepCtx.createOscillator();
   const gain = beepCtx.createGain();
@@ -243,6 +244,7 @@ function beep(up) {
   gain.gain.exponentialRampToValueAtTime(0.2, t + 0.01);
   gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
   osc.connect(gain).connect(beepCtx.destination);
+  osc.onended = () => beepCtx.close();
   osc.start(t);
   osc.stop(t + 0.21);
 }
@@ -376,10 +378,17 @@ function pumpAudio(audioStart) {
 
 toggleBtn.onclick = () => (ws ? stop() : start());
 
+// A própria captura já reduz para a qualidade escolhida (mantém a proporção, nunca aumenta): o quadro sai pronto
+// para o codificador, sem passar por um canvas.
+const captureConstraints = () => {
+  const { res, fps } = quality();
+  return { frameRate: fps, width: { max: MAX_WIDTH[res] }, height: { max: Number(res) } };
+};
+
 // Captura a tela/janela escolhida; numa troca ao vivo substitui a anterior.
 async function openSource() {
   await window.capture.selectSource(selectedId);
-  const track = (await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: quality().fps }, audio: false })).getVideoTracks()[0];
+  const track = (await navigator.mediaDevices.getDisplayMedia({ video: captureConstraints(), audio: false })).getVideoTracks()[0];
   if (!ws) return track.stop(); // parou enquanto abria
   const old = captured;
   captured = track;
@@ -407,7 +416,7 @@ async function openSource() {
 // recriar o decodificador e esperar o próximo quadro-chave; a conexão e o áudio seguem.
 async function goLive() {
   const { res, fps: wantedFps } = quality();
-  await captured.applyConstraints({ frameRate: wantedFps }).catch(() => {});
+  await captured.applyConstraints(captureConstraints()).catch(() => {});
   const { width: cw = 1920, height: ch = 1080 } = captured.getSettings();
   const [width, height] = fitSize(cw, ch, res);
   const videoConfig = await pickVideoConfig(width, height, res, wantedFps);
@@ -426,16 +435,24 @@ async function goLive() {
   videoEncoder.configure(videoConfig);
   ws.send(JSON.stringify({ type: 'config', video: { codec: videoConfig.codec }, audio: audioConfig }));
 
-  const canvas = new OffscreenCanvas(width, height);
-  const ctx = canvas.getContext('2d');
+  let canvas = null;
+  let ctx = null;
   let frameNo = 0;
   pump = setInterval(() => {
     if (audioEncoder) pumpAudio(startedAt);
     if (!lastFrame) return;
     // Codificador atrasado: pula este quadro em vez de acumular fila.
     if (videoEncoder.encodeQueueSize > 2) return;
-    ctx.drawImage(lastFrame, 0, 0, width, height);
-    const frame = new VideoFrame(canvas, { timestamp: (performance.now() - startedAt) * 1000 });
+    const timestamp = (performance.now() - startedAt) * 1000;
+    let frame;
+    if (lastFrame.displayWidth === width && lastFrame.displayHeight === height) {
+      frame = new VideoFrame(lastFrame, { timestamp }); // mesma imagem, sem cópia
+    } else {
+      // Tamanho diferente (janela redimensionada, dimensão ímpar): redimensiona no canvas.
+      if (!canvas) ctx = (canvas = new OffscreenCanvas(width, height)).getContext('2d');
+      ctx.drawImage(lastFrame, 0, 0, width, height);
+      frame = new VideoFrame(canvas, { timestamp });
+    }
     const keyFrame = forceKey || frameNo++ % keyframeEvery === 0;
     forceKey = false;
     videoEncoder.encode(frame, { keyFrame });
