@@ -46,17 +46,26 @@ const { streams: list } = await (await fetch(`http://127.0.0.1:${server.address(
 assert.deepEqual(list.map((s) => s.name), ['Júlia']);
 
 // quem pode assistir, com o Discord de mentira: sessão desconhecida não vê nada; no servidor vê o servidor;
-// código certo vê a sala; depois de 10 códigos errados a sessão para de testar códigos
-const discord = async (id) => ({ 'no-servidor': { guildId: '1' }, 'no-grupo': { guildId: null } })[id] ?? null;
+// código certo vê a sala; depois de 10 códigos errados nem o certo é testado
+const discord = async (id) => ({ 'i-servidor': { guildId: '1' }, 'i-grupo': { guildId: null } })[id] ?? null;
+const scopesOf = (inst, sala, ip = '10.0.0.1') => viewerScopes(inst, sala, ip, discord);
 assert.equal(normRoom(' k7p-29q '), 'K7P29Q');
-assert.equal(await viewerScopes('nao-existe', null, discord), null);
-assert.equal(await viewerScopes(undefined, null, discord), null);
-assert.deepEqual([...(await viewerScopes('no-servidor', null, discord))], ['g:1']);
-assert.equal(canSee({ scope: 'g:1' }, await viewerScopes('no-servidor', null, discord)), true);
-assert.equal(canSee({ scope: 'g:2' }, await viewerScopes('no-servidor', null, discord)), false);
-assert.deepEqual([...(await viewerScopes('no-grupo', room.toLowerCase(), discord))], [`r:${room}`]);
-for (let i = 0; i < 10; i++) await viewerScopes('no-grupo', `ZZZZZ${'ABCDEFGHJK'[i]}`, discord);
-assert.deepEqual([...(await viewerScopes('no-grupo', room, discord))], []);
+assert.equal(await scopesOf('i-nao-existe', null), null);
+assert.equal(await scopesOf(undefined, null), null);
+assert.equal(await scopesOf('sem-formato', null), null);
+assert.deepEqual([...(await scopesOf('i-servidor', null))], ['g:1']);
+assert.equal(canSee({ scope: 'g:1' }, await scopesOf('i-servidor', null)), true);
+assert.equal(canSee({ scope: 'g:2' }, await scopesOf('i-servidor', null)), false);
+assert.deepEqual([...(await scopesOf('i-grupo', room.toLowerCase()))], [`r:${room}`]);
+for (let i = 0; i < 10; i++) await scopesOf('i-grupo', `ZZZZZ${'ABCDEFGHJK'[i]}`);
+assert.deepEqual([...(await scopesOf('i-grupo', room))], []); // sessão sem cota
+assert.deepEqual([...(await scopesOf('i-servidor', room))], ['g:1']); // mesmo IP, outra sessão: IP sem cota
+assert.deepEqual([...(await scopesOf('i-servidor', room, '10.0.0.2'))], ['g:1', `r:${room}`]);
+// cada IP confere no máximo 30 sessões novas a cada 10 min (sessões inventadas não gastam o bot)
+let asked = 0;
+const counting = async () => (asked++, null);
+for (let i = 0; i < 40; i++) await viewerScopes(`i-x${i}`, null, '10.0.0.3', counting);
+assert.equal(asked, 30);
 assert.equal(canSee({ scope: 'g:1' }, null), false);
 
 // espectador recebe config, ignora delta até chegar quadro-chave; quem transmite fica sabendo que tem 1 assistindo
@@ -79,9 +88,9 @@ assert.deepEqual(got, [2, 3, 4]);
 // espectador sem H.264: o relay pede VP8 ao laele viewer (só com H.264 no ar, uma vez)
 juan.ws.send(JSON.stringify({ type: 'config', video: { codec: 'avc1.64002A' } }));
 await nextMsg(viewer);
-const asked = nextMsg(juan.ws);
+const askedVp8 = nextMsg(juan.ws);
 viewer.send(JSON.stringify({ type: 'sem-h264' }));
-assert.deepEqual(await asked, { type: 'evitar-h264' });
+assert.deepEqual(await askedVp8, { type: 'evitar-h264' });
 
 // apontar na tela: repassado a todos os espectadores; fora de 0..1 é ignorado
 const pings = [];

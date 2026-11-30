@@ -150,14 +150,38 @@ export const showRoom = (code) => `${code.slice(0, 3)}-${code.slice(3)}`;
 
 // Sem bot configurado (relay de teste) não há como confirmar a sessão: tudo aparece para todos.
 const INSTANCE_TTL = 60_000;
-const instances = new Map(); // instance_id -> { at, place: Promise<{ guildId } | null>, wrongRooms: Set }
-function instanceOf(instanceId, lookup) {
-  if (!/^[\w-]{1,128}$/.test(instanceId ?? '')) return null;
+const instances = new Map(); // instance_id -> { at, place: Promise<{ guildId } | null> }
+
+// Até `max` vezes por chave a cada 10 min. Usado para não deixar ninguém gastar o bot com o Discord (pedidos que dão
+// 404 demais rendem bloqueio temporário do bot inteiro) nem chutar códigos de sala.
+// left(chave): quantas ainda cabem; hit(chave): conta uma e diz se coube.
+export function limiter(max, windowMs = 10 * 60_000) {
+  const hits = new Map(); // chave -> { start, count }
+  const entry = (key) => {
+    const now = Date.now();
+    let h = hits.get(key);
+    if (!h || now - h.start > windowMs) {
+      if (hits.size > 10_000) for (const [k, v] of hits) if (now - v.start > windowMs) hits.delete(k);
+      h = { start: now, count: 0 };
+      hits.set(key, h);
+    }
+    return h;
+  };
+  return { left: (key) => max - entry(key).count, hit: (key) => ++entry(key).count <= max };
+}
+const lookupsPerIp = limiter(30); // sessões novas conferidas por IP (abrir a atividade algumas vezes cabe com folga)
+const lookupsTotal = limiter(600); // e no total, contra muitos IPs
+const wrongRoomsPerIp = limiter(10);
+const wrongRoomsPerInstance = limiter(10);
+
+function instanceOf(instanceId, ip, lookup) {
+  if (!/^i-[\w-]{1,120}$/.test(instanceId ?? '')) return null; // formato do Discord: i-<números>-gc-…
   const now = Date.now();
   let c = instances.get(instanceId);
   if (c && now - c.at < INSTANCE_TTL) return c;
-  if (instances.size > 5000) for (const [k, v] of instances) if (now - v.at > INSTANCE_TTL) instances.delete(k);
-  c = { at: now, wrongRooms: c?.wrongRooms ?? new Set(), place: null };
+  if (!lookupsPerIp.hit(ip) || !lookupsTotal.hit('')) return null;
+  for (const [k, v] of instances) if (instances.size > 2000 || now - v.at > INSTANCE_TTL) instances.delete(k); else break; // os mais antigos primeiro
+  c = { at: now, place: null };
   c.place = lookup(instanceId).catch((e) => {
     console.error(`Bot: não consegui conferir a sessão da atividade (${e.message})`);
     instances.delete(instanceId); // erro do Discord não fica guardado: tenta de novo no próximo pedido
@@ -168,19 +192,20 @@ function instanceOf(instanceId, lookup) {
 }
 
 // O que esta atividade pode ver: null (nada), 'tudo' (relay de teste) ou um Set de escopos.
-// room: código digitado; um código errado conta, e depois de 10 códigos errados a sessão para de testar códigos.
+// room: código digitado; depois de 10 códigos errados em 10 min (por IP ou por sessão) para de testar códigos.
 // lookup: quem pergunta ao Discord (troca só no teste).
-export async function viewerScopes(instanceId, room, lookup = bot.enabled && bot.activityInstance) {
+export async function viewerScopes(instanceId, room, ip, lookup = bot.enabled && bot.activityInstance) {
   if (!lookup) return 'tudo';
-  const c = instanceOf(instanceId, lookup);
+  const c = instanceOf(instanceId, ip, lookup);
   const place = c && (await c.place);
   if (!place) return null;
   const scopes = new Set();
   if (place.guildId) scopes.add(`g:${place.guildId}`);
   const code = normRoom(room);
-  if (code && c.wrongRooms.size < 10) {
+  // Os contadores só andam com código errado; com a cota gasta nem o certo é testado.
+  if (code && wrongRoomsPerIp.left(ip) > 0 && wrongRoomsPerInstance.left(instanceId) > 0) {
     if ([...streams.values()].some((s) => s.scope === `r:${code}`)) scopes.add(`r:${code}`);
-    else c.wrongRooms.add(code);
+    else wrongRoomsPerIp.hit(ip), wrongRoomsPerInstance.hit(instanceId);
   }
   return scopes;
 }
@@ -332,8 +357,8 @@ function onPublish(ws, ip) {
   });
 }
 
-async function onWatch(ws, id, params) {
-  const scopes = await viewerScopes(params.get('instance'), params.get('sala'));
+async function onWatch(ws, id, params, ip) {
+  const scopes = await viewerScopes(params.get('instance'), params.get('sala'), ip);
   const stream = streams.get(id);
   if (ws.readyState !== ws.OPEN) return;
   // Sem permissão responde igual a "não existe": não dá para descobrir quem transmite em outro servidor.
@@ -388,7 +413,7 @@ export const server = createServer((req, res) => {
     const tela = String(req.headers['x-tela'] ?? '');
     if (/^\d{1,5}x\d{1,5}( [a-z0-9-]{1,12})?$/.test(tela)) console.log(`  atividade: área de ${tela}`);
     const room = normRoom(url.searchParams.get('sala'));
-    return viewerScopes(url.searchParams.get('instance'), room).then((scopes) => {
+    return viewerScopes(url.searchParams.get('instance'), room, clientIp(req)).then((scopes) => {
       if (!scopes) return res.writeHead(403).end();
       const list = [...streams]
         .filter(([, s]) => s.config && canSee(s, scopes))
@@ -407,7 +432,7 @@ export const server = createServer((req, res) => {
   if (req.method === 'POST' && url.pathname === '/auth/discord') return onDiscordCode(req, res);
   if (req.method === 'GET' && url.pathname.startsWith('/avatar/')) {
     const stream = streams.get(url.pathname.slice(8));
-    return viewerScopes(url.searchParams.get('instance'), url.searchParams.get('sala')).then((scopes) => {
+    return viewerScopes(url.searchParams.get('instance'), url.searchParams.get('sala'), clientIp(req)).then((scopes) => {
       if (!stream?.avatar || !canSee(stream, scopes)) return res.writeHead(404).end();
       res.writeHead(200, { 'Content-Type': stream.avatar.type, 'Cache-Control': 'private, max-age=300' }).end(stream.avatar.body);
     });
@@ -455,7 +480,7 @@ server.on('upgrade', (req, socket, head) => {
   const { pathname, searchParams } = new URL(req.url, 'http://relay');
   const watch = pathname.match(/^\/ws\/watch\/([A-Za-z0-9_-]+)$/);
   if (pathname !== '/ws/publish' && !watch) return socket.destroy();
-  wss.handleUpgrade(req, socket, head, (ws) => (watch ? onWatch(ws, watch[1], searchParams) : onPublish(ws, clientIp(req))));
+  wss.handleUpgrade(req, socket, head, (ws) => (watch ? onWatch(ws, watch[1], searchParams, clientIp(req)) : onPublish(ws, clientIp(req))));
 });
 
 server.listen(PORT, HOST, () => console.log(`Relay ouvindo em ${HOST}:${server.address().port}`));
