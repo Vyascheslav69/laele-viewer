@@ -26,6 +26,8 @@ jobs:
           - **Mac** (só vídeo, sem som): `…-mac-arm64.dmg` para Mac com chip Apple (M1 ou mais novo) ou `…-mac-x64.dmg` para Mac Intel. Arraste para Aplicativos. Na primeira vez, clique com o botão direito no app → **Abrir** (o app não tem assinatura da Apple) e libere **Gravação de Tela** em Ajustes do Sistema → Privacidade e Segurança.
           - **Linux**: `…-linux-x64.AppImage`. Dê permissão de execução (`chmod +x`) e abra. Se não abrir, instale `libfuse2`.
 
+          Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) ([política de assinatura](https://github.com/Vyascheslav69/laele-viewer/blob/main/CODE_SIGNING.md), [privacidade](https://github.com/Vyascheslav69/laele-viewer/blob/main/PRIVACY.md)).
+
           Na primeira vez, preencha o endereço do servidor e a senha que o dono do servidor passar e clique em **Vincular conta do Discord**, com o Discord aberto no PC (não como administrador). Depois, o ícone ⓘ na barra do app avisa e instala as próximas versões.
           EOF
           )"

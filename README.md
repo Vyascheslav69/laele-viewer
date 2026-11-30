@@ -1,5 +1,7 @@
 # laele viewer — transmissão de tela na atividade do Discord
 
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Veja a [política de assinatura](CODE_SIGNING.md) e a [política de privacidade](PRIVACY.md).
+
 ```
 [laele viewer] --WebSocket (H.264/VP8 + Opus) + senha--> [Vite :5173] --> [relay :8787] --> atividade no Discord
                                                             ^ túnel Cloudflare (único endereço público)
