@@ -61,6 +61,9 @@ for (let i = 0; i < 10; i++) await scopesOf('i-grupo', `ZZZZZ${'ABCDEFGHJK'[i]}`
 assert.deepEqual([...(await scopesOf('i-grupo', room))], []); // este IP nesta sessão gastou a cota
 assert.deepEqual([...(await scopesOf('i-grupo', room, '10.0.0.2'))], [`r:${room}`]); // outro IP na mesma sessão: não
 assert.deepEqual([...(await scopesOf('i-servidor', room))], ['g:1', `r:${room}`]); // mesmo IP em outra sessão: não
+// muitos IPs na mesma sessão: no máximo 50 códigos errados por sessão
+for (let i = 0; i < 60; i++) await scopesOf('i-servidor', 'YYYYYY', `10.1.0.${i}`);
+assert.deepEqual([...(await scopesOf('i-servidor', room, '10.2.0.1'))], ['g:1']);
 // IPv6 conta pela faixa /64
 assert.equal(ipKey('2804:14c:5b:8a12:1:2:3:4'), '2804:14c:5b:8a12::/64');
 assert.equal(ipKey('2804:14c::1'), '2804:14c:0:0::/64');

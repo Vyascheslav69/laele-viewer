@@ -154,7 +154,7 @@ const instances = new Map(); // instance_id -> { at, place: Promise<{ guildId } 
 
 // Até `max` vezes por chave a cada 10 min. Usado para não deixar ninguém gastar o bot com o Discord (pedidos que dão
 // 404 demais rendem bloqueio temporário do bot inteiro) nem chutar códigos de sala.
-// left(chave): quantas ainda cabem; hit(chave): conta uma e diz se coube.
+// left(chave): quantas ainda cabem; hit(chave): conta uma e diz se coube; refund(chave): devolve uma.
 export function limiter(max, windowMs = 10 * 60_000) {
   const hits = new Map(); // chave -> { start, count }
   const entry = (key) => {
@@ -167,13 +167,18 @@ export function limiter(max, windowMs = 10 * 60_000) {
     }
     return h;
   };
-  return { left: (key) => max - entry(key).count, hit: (key) => ++entry(key).count <= max };
+  return {
+    left: (key) => max - entry(key).count,
+    hit: (key) => ++entry(key).count <= max,
+    refund: (key) => void (entry(key).count = Math.max(0, entry(key).count - 1)),
+  };
 }
 const lookupsPerIp = limiter(30); // sessões novas conferidas por IP (abrir a atividade algumas vezes cabe com folga)
-// Sessões que não existem, somando todos os IPs: abaixo das 10 mil respostas inválidas em 10 min que bloqueiam o bot.
-// Sessões válidas não contam: um ataque só trava as novas depois de 5000 sessões inventadas de ~170 IPs diferentes.
+// Sessões que não existem (ou erro), somando todos os IPs: abaixo das 10 mil respostas inválidas em 10 min que bloqueiam
+// o bot. A cota é reservada antes de perguntar (pedidos ao mesmo tempo não furam o teto) e devolvida se a sessão existe.
 const lookupsFailed = limiter(5000);
-const wrongRooms = limiter(10); // por IP + sessão: quem chuta não trava quem divide o IP (CGNAT) ou a sessão
+const wrongRooms = limiter(10); // por IP + sessão: quem chuta não trava quem divide o IP (CGNAT)
+const wrongRoomsPerInstance = limiter(50); // e por sessão, contra muitos IPv6 na mesma sessão
 // IPv6 conta pela faixa /64: uma conexão doméstica troca os últimos 64 bits à vontade.
 export function ipKey(ip) {
   if (!ip.includes(':') || ip.startsWith('::ffff:')) return ip;
@@ -189,9 +194,10 @@ function instanceOf(instanceId, ip, lookup) {
   let c = instances.get(instanceId);
   if (c && now - c.at < INSTANCE_TTL) return c;
   if (lookupsFailed.left('') <= 0 || !lookupsPerIp.hit(ipKey(ip))) return null;
+  lookupsFailed.hit('');
   for (const [k, v] of instances) if (instances.size > 2000 || now - v.at > INSTANCE_TTL) instances.delete(k); else break; // os mais antigos primeiro
   c = { at: now, place: null };
-  c.place = lookup(instanceId).then((place) => (place || lookupsFailed.hit(''), place), (e) => {
+  c.place = lookup(instanceId).then((place) => (place && lookupsFailed.refund(''), place), (e) => {
     console.error(`Bot: não consegui conferir a sessão da atividade (${e.message})`);
     instances.delete(instanceId); // erro do Discord não fica guardado: tenta de novo no próximo pedido
     return null;
@@ -213,9 +219,9 @@ export async function viewerScopes(instanceId, room, ip, lookup = bot.enabled &&
   const code = normRoom(room);
   // Os contadores só andam com código errado; com a cota gasta nem o certo é testado.
   const guesser = `${ipKey(ip)} ${instanceId}`;
-  if (code && wrongRooms.left(guesser) > 0) {
+  if (code && wrongRooms.left(guesser) > 0 && wrongRoomsPerInstance.left(instanceId) > 0) {
     if ([...streams.values()].some((s) => s.scope === `r:${code}`)) scopes.add(`r:${code}`);
-    else wrongRooms.hit(guesser);
+    else wrongRooms.hit(guesser), wrongRoomsPerInstance.hit(instanceId);
   }
   return scopes;
 }
