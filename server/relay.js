@@ -46,7 +46,7 @@ const fails = new Map(); // ip -> { count, last }
 // O túnel e o Vite rodam nesta máquina: só nesse caso o IP vem do cabeçalho da Cloudflare (de fora ele seria forjável).
 const clientIp = (req) => {
   const remote = req.socket.remoteAddress ?? '';
-  return (/^(::ffff:)?127\.|^::1$/.test(remote) && req.headers['cf-connecting-ip']) || remote;
+  return ipKey(String((/^(::ffff:)?127\.|^::1$/.test(remote) && req.headers['cf-connecting-ip']) || remote));
 };
 // 'ok', 'senha' (errada) ou 'bloqueado' (errou demais).
 export function tryPassword(ip, password) {
@@ -170,19 +170,28 @@ export function limiter(max, windowMs = 10 * 60_000) {
   return { left: (key) => max - entry(key).count, hit: (key) => ++entry(key).count <= max };
 }
 const lookupsPerIp = limiter(30); // sessões novas conferidas por IP (abrir a atividade algumas vezes cabe com folga)
-const lookupsTotal = limiter(600); // e no total, contra muitos IPs
-const wrongRoomsPerIp = limiter(10);
-const wrongRoomsPerInstance = limiter(10);
+// Sessões que não existem, somando todos os IPs: abaixo das 10 mil respostas inválidas em 10 min que bloqueiam o bot.
+// Sessões válidas não contam: um ataque só trava as novas depois de 5000 sessões inventadas de ~170 IPs diferentes.
+const lookupsFailed = limiter(5000);
+const wrongRooms = limiter(10); // por IP + sessão: quem chuta não trava quem divide o IP (CGNAT) ou a sessão
+// IPv6 conta pela faixa /64: uma conexão doméstica troca os últimos 64 bits à vontade.
+export function ipKey(ip) {
+  if (!ip.includes(':') || ip.startsWith('::ffff:')) return ip;
+  const [head, tail = ''] = ip.split('::');
+  const h = head ? head.split(':') : [];
+  const t = tail ? tail.split(':') : [];
+  return [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t].slice(0, 4).join(':') + '::/64';
+}
 
 function instanceOf(instanceId, ip, lookup) {
   if (!/^i-[\w-]{1,120}$/.test(instanceId ?? '')) return null; // formato do Discord: i-<números>-gc-…
   const now = Date.now();
   let c = instances.get(instanceId);
   if (c && now - c.at < INSTANCE_TTL) return c;
-  if (!lookupsPerIp.hit(ip) || !lookupsTotal.hit('')) return null;
+  if (lookupsFailed.left('') <= 0 || !lookupsPerIp.hit(ipKey(ip))) return null;
   for (const [k, v] of instances) if (instances.size > 2000 || now - v.at > INSTANCE_TTL) instances.delete(k); else break; // os mais antigos primeiro
   c = { at: now, place: null };
-  c.place = lookup(instanceId).catch((e) => {
+  c.place = lookup(instanceId).then((place) => (place || lookupsFailed.hit(''), place), (e) => {
     console.error(`Bot: não consegui conferir a sessão da atividade (${e.message})`);
     instances.delete(instanceId); // erro do Discord não fica guardado: tenta de novo no próximo pedido
     return null;
@@ -192,7 +201,7 @@ function instanceOf(instanceId, ip, lookup) {
 }
 
 // O que esta atividade pode ver: null (nada), 'tudo' (relay de teste) ou um Set de escopos.
-// room: código digitado; depois de 10 códigos errados em 10 min (por IP ou por sessão) para de testar códigos.
+// room: código digitado; depois de 10 códigos errados em 10 min (do mesmo IP na mesma sessão) para de testar códigos.
 // lookup: quem pergunta ao Discord (troca só no teste).
 export async function viewerScopes(instanceId, room, ip, lookup = bot.enabled && bot.activityInstance) {
   if (!lookup) return 'tudo';
@@ -203,9 +212,10 @@ export async function viewerScopes(instanceId, room, ip, lookup = bot.enabled &&
   if (place.guildId) scopes.add(`g:${place.guildId}`);
   const code = normRoom(room);
   // Os contadores só andam com código errado; com a cota gasta nem o certo é testado.
-  if (code && wrongRoomsPerIp.left(ip) > 0 && wrongRoomsPerInstance.left(instanceId) > 0) {
+  const guesser = `${ipKey(ip)} ${instanceId}`;
+  if (code && wrongRooms.left(guesser) > 0) {
     if ([...streams.values()].some((s) => s.scope === `r:${code}`)) scopes.add(`r:${code}`);
-    else wrongRoomsPerIp.hit(ip), wrongRoomsPerInstance.hit(instanceId);
+    else wrongRooms.hit(guesser);
   }
   return scopes;
 }

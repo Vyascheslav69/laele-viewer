@@ -13,7 +13,7 @@ writeFileSync(process.env.PASSWORD_FILE, 'Senha:\nsegredo\n');
 process.env.PORT = '0';
 process.env.DISCORD_BOT_TOKEN = ''; // teste sem conectar ao Discord
 process.env.DISCORD_CLIENT_SECRET = 'segredo-de-teste'; // assina as sessões (o login fica desligado sem o bot)
-const { server, makeSession, sessionUser, viewerScopes, canSee, normRoom, completeKeyframe } = await import('./relay.js');
+const { server, makeSession, sessionUser, viewerScopes, canSee, normRoom, ipKey, completeKeyframe } = await import('./relay.js');
 await once(server, 'listening');
 const base = `ws://127.0.0.1:${server.address().port}`;
 
@@ -58,14 +58,19 @@ assert.equal(canSee({ scope: 'g:1' }, await scopesOf('i-servidor', null)), true)
 assert.equal(canSee({ scope: 'g:2' }, await scopesOf('i-servidor', null)), false);
 assert.deepEqual([...(await scopesOf('i-grupo', room.toLowerCase()))], [`r:${room}`]);
 for (let i = 0; i < 10; i++) await scopesOf('i-grupo', `ZZZZZ${'ABCDEFGHJK'[i]}`);
-assert.deepEqual([...(await scopesOf('i-grupo', room))], []); // sessão sem cota
-assert.deepEqual([...(await scopesOf('i-servidor', room))], ['g:1']); // mesmo IP, outra sessão: IP sem cota
-assert.deepEqual([...(await scopesOf('i-servidor', room, '10.0.0.2'))], ['g:1', `r:${room}`]);
+assert.deepEqual([...(await scopesOf('i-grupo', room))], []); // este IP nesta sessão gastou a cota
+assert.deepEqual([...(await scopesOf('i-grupo', room, '10.0.0.2'))], [`r:${room}`]); // outro IP na mesma sessão: não
+assert.deepEqual([...(await scopesOf('i-servidor', room))], ['g:1', `r:${room}`]); // mesmo IP em outra sessão: não
+// IPv6 conta pela faixa /64
+assert.equal(ipKey('2804:14c:5b:8a12:1:2:3:4'), '2804:14c:5b:8a12::/64');
+assert.equal(ipKey('2804:14c::1'), '2804:14c:0:0::/64');
+assert.equal(ipKey('::ffff:1.2.3.4'), '::ffff:1.2.3.4');
+assert.equal(ipKey('1.2.3.4'), '1.2.3.4');
 // cada IP confere no máximo 30 sessões novas a cada 10 min (sessões inventadas não gastam o bot)
 let asked = 0;
 const counting = async () => (asked++, null);
-for (let i = 0; i < 40; i++) await viewerScopes(`i-x${i}`, null, '10.0.0.3', counting);
-assert.equal(asked, 30);
+for (let i = 0; i < 40; i++) await viewerScopes(`i-x${i}`, null, `2001:db8:0:1::${i}`, counting);
+assert.equal(asked, 30); // trocar o fim do IPv6 não dá cota nova
 assert.equal(canSee({ scope: 'g:1' }, null), false);
 
 // espectador recebe config, ignora delta até chegar quadro-chave; quem transmite fica sabendo que tem 1 assistindo
