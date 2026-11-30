@@ -231,7 +231,7 @@ ipcMain.handle('open-logs', () => shell.openPath(logDir));
 ipcMain.on('window', (_, action) => (action === 'minimize' ? win.minimize() : win.close()));
 ipcMain.handle('app-version', () => app.getVersion());
 
-const REPO = 'Vyascheslav69/discord-live-bot';
+const REPO = 'Vyascheslav69/laele-viewer';
 // Instalador deste sistema entre os arquivos da Release (nomes definidos em package.json → build).
 const ASSET = { win32: /\.exe$/, darwin: new RegExp(`-mac-${process.arch}\\.dmg$`), linux: /\.AppImage$/ }[process.platform];
 let release = null;
@@ -248,7 +248,10 @@ ipcMain.handle('check-update', async () => {
   if (!res.ok) throw new Error(`GitHub respondeu ${res.status}`);
   release = await res.json();
   const latest = release.tag_name.replace(/^v/, '');
-  return { latest, newer: isNewer(latest, app.getVersion()) };
+  // A Release nasce vazia e o instalador chega uns 10 min depois: só avisa quando o deste sistema já está lá
+  // (senão "Atualizar" cairia na página do GitHub).
+  const ready = release.assets.some((a) => ASSET?.test(a.name));
+  return { latest, newer: ready && isNewer(latest, app.getVersion()) };
 });
 
 // Windows: baixa o instalador e roda com --updated: o instalador mostra só a janelinha "Atualizando…" (não a tela de

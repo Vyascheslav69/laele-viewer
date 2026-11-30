@@ -329,12 +329,25 @@ function createSlot(index) {
   return slot;
 }
 
-function setVolume(slot, v) {
+// Volume salvo por pessoa que transmite ('' guarda o último usado, para quem ainda não tem volume salvo).
+function savedVolumes() {
+  try {
+    return JSON.parse(localStorage.getItem('volumes')) || {};
+  } catch {
+    return {};
+  }
+}
+
+function setVolume(slot, v, save = true) {
   slot.volumeValue = v;
   slot.gain.gain.value = v;
   if (v > 0) slot.lastVolume = v;
   audioCtx.resume();
   syncSound(slot);
+  if (!save || !slot.path) return;
+  try {
+    localStorage.setItem('volumes', JSON.stringify({ ...savedVolumes(), [slot.path]: v, '': v }));
+  } catch {}
 }
 
 function syncSound(slot) {
@@ -388,6 +401,10 @@ function show(slot, path) {
   slot.name.textContent = path ? decodeName(path) : '';
   setAvatar(slot.dot, path);
   setCount(slot.count, path);
+  if (path) {
+    const vols = savedVolumes();
+    setVolume(slot, vols[path] ?? vols[''] ?? slot.volumeValue, false); // o som só sai depois do primeiro clique na atividade
+  }
   if (!path) {
     slot.canvas.getContext('2d').clearRect(0, 0, slot.canvas.width, slot.canvas.height);
     if (live.length) slot.setNotice('info', 'Escolha alguém na barra de cima');
