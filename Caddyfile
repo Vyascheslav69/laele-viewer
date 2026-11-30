@@ -1,14 +1,14 @@
-# Endereço público do servidor no PC (testar-servidor.bat): https://livetest.laeleviewer.site:8443
-# A Vivo bloqueia as portas 80 e 443 de entrada, então fica na 8443 (o roteador repassa a 8443 para este PC).
-# Sem a 80/443 a Let's Encrypt não confere o domínio sozinha: o certificado vem do acme.sh por registro TXT na
-# Hostinger (vale 90 dias; renovar-certificado.bat). O Caddy só usa o certificado e repassa tudo ao relay, inclusive
+# Endereço público do servidor no PC (testar-servidor.bat): https://<DOMINIO>:8443, com DOMINIO em server/.env.
+# A operadora bloqueia as portas 80 e 443 de entrada, então fica na 8443 (o roteador repassa a 8443 para este PC).
+# Sem a 80/443 a Let's Encrypt não confere o domínio sozinha: o certificado vem do acme.sh por registro TXT no
+# DNS do domínio (vale 90 dias; renovar-certificado.bat). O Caddy só usa o certificado e repassa tudo ao relay, inclusive
 # os WebSockets, com o IP de quem acessa em X-Forwarded-For (o relay roda com TUNEL=nao).
 {
 	auto_https off
 }
 
-https://livetest.laeleviewer.site:8443 {
-	tls {$USERPROFILE}/.acme.sh/livetest.laeleviewer.site_ecc/fullchain.cer {$USERPROFILE}/.acme.sh/livetest.laeleviewer.site_ecc/livetest.laeleviewer.site.key
+https://{$DOMINIO}:8443 {
+	tls {$USERPROFILE}/.acme.sh/{$DOMINIO}_ecc/fullchain.cer {$USERPROFILE}/.acme.sh/{$DOMINIO}_ecc/{$DOMINIO}.key
 	reverse_proxy 127.0.0.1:8787 {
 		# Ninguém escolhe o próprio IP: apaga o que vier de fora (o relay também ignora CF-Connecting-IP com TUNEL=nao)
 		header_up -Cf-Connecting-Ip

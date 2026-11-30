@@ -34,7 +34,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io/), certifi
    - **Mac**: abra o `.dmg` e arraste o app para Aplicativos. Na primeira vez, clique com o botão direito no app → **Abrir** (o app não tem assinatura da Apple). Depois libere em Ajustes do Sistema → Privacidade e Segurança → **Gravação de Tela** e abra o app de novo.
    - **Linux**: `chmod +x laele-viewer-*.AppImage` e abra. Se não abrir, instale `libfuse2`. No Wayland, quem escolhe a tela é o seletor do sistema. Sem codificador H.264, o app usa VP8, que pesa mais no processador em 1080p60.
 3. Na primeira vez, preencha:
-   - **Endereço do servidor**: no PC do servidor, `http://localhost:5173`. Nos outros, o endereço que o dono do servidor passar (ex.: `https://live.laeleviewer.dpdns.org`).
+   - **Endereço do servidor**: no PC do servidor, `http://localhost:5173`. Nos outros, o endereço que o dono do servidor passar (ex.: `https://live.seudominio.com`).
    - **Senha**: a de `SENHA-TRANSMISSOR.txt`, que o dono do servidor passa.
 
    Clique em **Entrar com Discord**: o navegador abre a tela de autorização do Discord; autorize e volte para o app. Seu nome passa a ser o seu apelido no servidor do bot. (Se o servidor não tiver o login do Discord ligado, o app pede o nome digitado.)
@@ -97,7 +97,7 @@ O bot manda no chat da call em que a pessoa está algo como "🔴 **Ethan** come
 3. Adicione o bot a cada servidor onde ele vai avisar, abrindo este link (permissões: ver canais, mandar mensagens, inserir links, criar convite):
    https://discord.com/oauth2/authorize?client_id=1575533587091034112&scope=bot&permissions=19457
 4. **Login com o Discord** (nome e call de quem transmite): no portal, em **OAuth2**, clique em **Reset Secret** e copie o *Client Secret* para `server/.env`, numa linha `DISCORD_CLIENT_SECRET=`. **Não mande para ninguém.** Na mesma página, em **Redirects**, adicione os endereços de volta do login e salve:
-   - `https://live.laeleviewer.dpdns.org/auth/callback` (o endereço público do servidor);
+   - `https://live.seudominio.com/auth/callback` (o endereço público do servidor);
    - `http://localhost:5173/auth/callback` (para quem transmite do próprio PC do servidor).
 5. Reinicie o relay (`cd server; npm start`). O terminal deve mostrar "Bot conectado como …".
 
@@ -147,8 +147,8 @@ O relay manda uma cópia do vídeo para cada pessoa que assiste: 5 pessoas numa 
 
 1. No painel, anote o IP e a porta da alocação (ex.: `45.10.20.30:25570`) e aponte o registro A do subdomínio para esse IP.
 2. Tire o certificado no seu PC com o acme.sh por registro TXT (`renovar-certificado.bat` faz a renovação) e envie `fullchain.cer` e a chave (`….key`) para a pasta `server/` pelo gerenciador de arquivos do painel.
-3. Variáveis (painel ou `server/.env`): `TUNEL=nao`, `TLS_CERT=fullchain.cer`, `TLS_KEY=livetest.laeleviewer.site.key` (caminhos a partir de `server/`).
-4. No portal do Discord: URL Mapping `/` = `livetest.laeleviewer.site:25570` e redirect `https://livetest.laeleviewer.site:25570/auth/callback`. No laele viewer, o mesmo endereço com `https://`.
+3. Variáveis (painel ou `server/.env`): `TUNEL=nao`, `TLS_CERT=fullchain.cer`, `TLS_KEY=live.seudominio.com.key` (caminhos a partir de `server/`).
+4. No portal do Discord: URL Mapping `/` = `live.seudominio.com:25570` e redirect `https://live.seudominio.com:25570/auth/callback`. No laele viewer, o mesmo endereço com `https://`.
 
 O certificado vale 90 dias: renove no PC, reenvie os dois arquivos e reinicie o servidor. Confira se a hospedagem permite streaming de vídeo (uma cópia por pessoa assistindo).
 

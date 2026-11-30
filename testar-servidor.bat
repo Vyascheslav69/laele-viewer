@@ -1,14 +1,20 @@
 @echo off
 chcp 65001 >nul
-rem Servidor no PC com endereço fixo (https://livetest.laeleviewer.site:8443), sem túnel: o relay serve a atividade e o
+rem Servidor no PC com endereço fixo (https://<DOMINIO>:8443, DOMINIO em server\.env), sem túnel: o relay serve a atividade e o
 rem Caddy recebe o endereço público com HTTPS (Caddyfile). Precisa da porta 8443 do roteador apontando para este PC,
 rem do certificado do acme.sh (renovar-certificado.bat) e
-rem do registro A "livetest" na Hostinger com o IP desta internet. Cada um numa janela; para desligar, feche as janelas.
+rem do registro A do domínio com o IP desta internet. Cada um numa janela; para desligar, feche as janelas.
 cd /d "%~dp0"
-set "DOMINIO=livetest.laeleviewer.site"
+set "DOMINIO="
+for /f "usebackq tokens=1,* delims==" %%a in ("server\.env") do if "%%a"=="DOMINIO" set "DOMINIO=%%b"
+if not defined DOMINIO (
+  echo Falta a linha DOMINIO=seu.dominio em server\.env.
+  pause
+  exit /b 1
+)
 
-rem A Vivo pode trocar o IP quando o roteador reinicia: avisa se o DNS ficou desatualizado.
-powershell -NoProfile -Command "try { $ip = Invoke-RestMethod https://api.ipify.org -TimeoutSec 5 } catch { exit }; $dns = @(Resolve-DnsName %DOMINIO% -Type A -DnsOnly -ErrorAction SilentlyContinue | ForEach-Object IPAddress); if ($dns -notcontains $ip) { Write-Host ''; Write-Host ('ATENÇÃO: o IP desta internet é ' + $ip + ', mas %DOMINIO% aponta para ' + ($(if ($dns) { $dns -join ', ' } else { 'nada' })) + '.') -ForegroundColor Yellow; Write-Host 'Atualize o registro A livetest na Hostinger (DNS do laeleviewer.site).' -ForegroundColor Yellow; Write-Host '' }"
+rem A operadora pode trocar o IP quando o roteador reinicia: avisa se o DNS ficou desatualizado.
+powershell -NoProfile -Command "try { $ip = Invoke-RestMethod https://api.ipify.org -TimeoutSec 5 } catch { exit }; $dns = @(Resolve-DnsName %DOMINIO% -Type A -DnsOnly -ErrorAction SilentlyContinue | ForEach-Object IPAddress); if ($dns -notcontains $ip) { Write-Host ''; Write-Host ('ATENÇÃO: o IP desta internet é ' + $ip + ', mas %DOMINIO% aponta para ' + ($(if ($dns) { $dns -join ', ' } else { 'nada' })) + '.') -ForegroundColor Yellow; Write-Host 'Atualize o registro A de %DOMINIO% no DNS do domínio.' -ForegroundColor Yellow; Write-Host '' }"
 
 echo Compilando a atividade...
 pushd activity
