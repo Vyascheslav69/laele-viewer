@@ -5,3 +5,6 @@ SENHA-TRANSMISSOR.txt
 bin/
 *.zip
 server/avisos-pendentes.json
+# certificado e chave do HTTPS direto (TLS_CERT/TLS_KEY)
+*.cer
+*.key

@@ -1,7 +1,9 @@
 // Forma alternativa de ligar o servidor, num processo só (Pterodactyl ou qualquer host com um comando de inicialização).
 // Instala as dependências, compila a atividade, sobe o relay servindo a página e abre o túnel da Cloudflare.
 // Variáveis: SERVER_PORT (o Pterodactyl define), SENHA_TRANSMISSOR, DISCORD_BOT_TOKEN, VITE_DISCORD_CLIENT_ID,
-// CLOUDFLARE_TUNNEL_TOKEN (opcional: endereço fixo), CLOUDFLARED (opcional: caminho do cloudflared).
+// CLOUDFLARE_TUNNEL_TOKEN (opcional: endereço fixo), CLOUDFLARED (opcional: caminho do cloudflared),
+// TUNEL=nao (sem túnel: um nginx com HTTPS na frente, veja docs/nginx.conf, ou o próprio relay em HTTPS com
+// TLS_CERT e TLS_KEY, caminhos do certificado e da chave a partir da pasta server/; para hospedagem só com painel).
 // Cada uma pode vir do painel ou de server/.env.
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
@@ -84,7 +86,8 @@ function startTunnel(bin) {
   relay.on('exit', (code) => process.exit(code ?? 1));
 
   let tunnel = null;
-  try {
+  if (process.env.TUNEL === 'nao') console.log(`==> Sem túnel: o nginx deve repassar o endereço público para a porta ${PORT}.`);
+  else try {
     tunnel = startTunnel(await cloudflared());
   } catch (e) {
     console.error(`Sem túnel: ${e.message}`);

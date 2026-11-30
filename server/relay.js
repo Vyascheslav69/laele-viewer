@@ -4,7 +4,8 @@
 // Texto (JSON): hello/ok/error na entrada do laele viewer, "config" (codecs) repassado aos espectadores,
 // "viewers" (quantos assistem) para o laele viewer e "ping" (apontar na tela) entre espectadores.
 // Quem pode assistir: ver "quem pode assistir" abaixo.
-import { createServer } from 'node:http';
+import { createServer as createHttp } from 'node:http';
+import { createServer as createHttps } from 'node:https';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
@@ -16,6 +17,11 @@ const PORT = Number(process.env.PORT ?? 8787);
 const HOST = process.env.HOST ?? '127.0.0.1';
 // Pasta com a atividade já compilada (activity/dist). Sem ela, quem serve a página é o Vite.
 const STATIC_DIR = process.env.STATIC_DIR;
+// HTTPS direto, sem ninguém na frente (hospedagem só com painel): caminhos do certificado e da chave (ex.: do acme.sh).
+// shortcut: lidos uma vez ao iniciar; reinicie o relay depois de renovar o certificado.
+const TLS = process.env.TLS_CERT && process.env.TLS_KEY
+  ? { cert: readFileSync(process.env.TLS_CERT), key: readFileSync(process.env.TLS_KEY) }
+  : null;
 const PASSWORD_FILE = process.env.PASSWORD_FILE ?? new URL('../SENHA-TRANSMISSOR.txt', import.meta.url);
 const VIDEO_KEY = 0;
 const VIDEO_DELTA = 1;
@@ -43,10 +49,17 @@ export const checkPassword = (p) => typeof p === 'string' && timingSafeEqual(sha
 const MAX_FAILS = 5;
 const LOCK_MS = 10 * 60_000;
 const fails = new Map(); // ip -> { count, last }
-// O túnel e o Vite rodam nesta máquina: só nesse caso o IP vem do cabeçalho da Cloudflare (de fora ele seria forjável).
+// Túnel, Vite ou nginx na frente (conexão vinda desta máquina ou de rede interna, como a do Docker no Pterodactyl):
+// o IP vem do cabeçalho da Cloudflare ou do último X-Forwarded-For (o que o nginx acrescentou). De fora seria forjável.
+const INTERNAL = /^(::ffff:)?(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|^::1$|^f[cd]/i;
+// Com HTTPS direto (TLS) não há proxy: qualquer cabeçalho de IP seria de quem acessa, então vale só a conexão.
 const clientIp = (req) => {
   const remote = req.socket.remoteAddress ?? '';
-  return ipKey(String((/^(::ffff:)?127\.|^::1$/.test(remote) && req.headers['cf-connecting-ip']) || remote));
+  if (TLS) return ipKey(remote);
+  // Com nginx (TUNEL=nao) não há Cloudflare: um CF-Connecting-IP só pode ter vindo de quem acessa, forjado.
+  const cf = process.env.TUNEL !== 'nao' && req.headers['cf-connecting-ip'];
+  const fwd = INTERNAL.test(remote) && (cf || String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim());
+  return ipKey(String(fwd || remote));
 };
 // 'ok', 'senha' (errada) ou 'bloqueado' (errou demais).
 export function tryPassword(ip, password) {
@@ -84,6 +97,7 @@ export function sessionUser(session) {
 
 // Endereço público por onde o pedido chegou (túnel, Vite ou direto).
 function publicOrigin(req) {
+  if (TLS) return `https://${req.headers.host}`;
   const proto = String(req.headers['x-forwarded-proto'] ?? 'http').split(',')[0];
   return `${proto}://${req.headers['x-forwarded-host'] ?? req.headers.host}`;
 }
@@ -315,7 +329,8 @@ function onPublish(ws, ip) {
       let room = null;
       if (!call) do room = newRoom(); while ([...streams.values()].some((s) => s.scope === `r:${room}`));
       const scope = call ? `g:${call.guildId}` : `r:${room}`;
-      stream = { name, scope, config: null, viewers: new Set(), publisher: ws, avatar: null };
+      // owner: conta do Discord vinculada no laele viewer; a atividade de quem transmite não abre a própria live sozinha.
+      stream = { name, scope, config: null, viewers: new Set(), publisher: ws, avatar: null, owner: sessionUser(hello.session) };
       streams.set(id, stream);
       console.log(`+ ${name} começou a transmitir${room ? ' numa sala com código' : ''}`);
       if (avatarUrl) loadAvatar(stream, avatarUrl).catch((e) => console.error(`  sem foto de ${name} (${e.message})`));
@@ -423,7 +438,7 @@ async function onWatch(ws, id, params, ip) {
   });
 }
 
-export const server = createServer((req, res) => {
+const handler = (req, res) => {
   const url = new URL(req.url, 'http://relay');
   if (req.method === 'GET' && url.pathname === '/streams') {
     const tela = String(req.headers['x-tela'] ?? '');
@@ -431,9 +446,10 @@ export const server = createServer((req, res) => {
     const room = normRoom(url.searchParams.get('sala'));
     return viewerScopes(url.searchParams.get('instance'), room, clientIp(req)).then((scopes) => {
       if (!scopes) return res.writeHead(403).end();
+      const me = sessionUser(req.headers['x-session']);
       const list = [...streams]
         .filter(([, s]) => s.config && canSee(s, scopes))
-        .map(([id, s]) => ({ id, name: s.name, viewers: s.viewers.size, avatar: !!s.avatar }));
+        .map(([id, s]) => ({ id, name: s.name, viewers: s.viewers.size, avatar: !!s.avatar, mine: !!me && s.owner === me }));
       // sala: o código digitado vale (true), não vale (false) ou nenhum foi digitado (null).
       const sala = room && scopes !== 'tudo' ? scopes.has(`r:${room}`) : null;
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -467,7 +483,8 @@ export const server = createServer((req, res) => {
   }
   if (STATIC_DIR && req.method === 'GET') return serveStatic(req, res);
   res.writeHead(404).end();
-});
+};
+export const server = TLS ? createHttps(TLS, handler) : createHttp(handler);
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 function serveStatic(req, res) {
@@ -499,4 +516,4 @@ server.on('upgrade', (req, socket, head) => {
   wss.handleUpgrade(req, socket, head, (ws) => (watch ? onWatch(ws, watch[1], searchParams, clientIp(req)) : onPublish(ws, clientIp(req))));
 });
 
-server.listen(PORT, HOST, () => console.log(`Relay ouvindo em ${HOST}:${server.address().port}`));
+server.listen(PORT, HOST, () => console.log(`Relay ouvindo em ${TLS ? 'https' : 'http'}://${HOST}:${server.address().port}`));

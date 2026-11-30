@@ -45,6 +45,26 @@ assert.equal((await publisher(' JULIA ')).reply.code, 'nome');
 const { streams: list } = await (await fetch(`http://127.0.0.1:${server.address().port}/streams`)).json();
 assert.deepEqual(list.map((s) => s.name), ['Júlia']);
 
+// a lista marca a transmissão de quem pergunta (mesma conta do Discord vinculada no laele viewer)
+{
+  const ws = new WebSocket(`${base}/ws/publish`);
+  await once(ws, 'open');
+  ws.send(JSON.stringify({ name: 'Bia', password: 'segredo', session: makeSession('42') }));
+  await nextMsg(ws);
+  ws.send(JSON.stringify({ type: 'config', video: { codec: 'vp8' } }));
+  await new Promise((r) => setTimeout(r, 50));
+  const mine = async (session) => {
+    const r = await fetch(`http://127.0.0.1:${server.address().port}/streams`, { headers: session ? { 'X-Session': session } : {} });
+    return Object.fromEntries((await r.json()).streams.map((s) => [s.name, s.mine]));
+  };
+  assert.deepEqual(await mine(makeSession('42')), { Júlia: false, Bia: true });
+  assert.deepEqual(await mine(makeSession('7')), { Júlia: false, Bia: false });
+  assert.deepEqual(await mine('42.forjada'), { Júlia: false, Bia: false });
+  assert.deepEqual(await mine(null), { Júlia: false, Bia: false });
+  ws.close();
+  await new Promise((r) => setTimeout(r, 50));
+}
+
 // quem pode assistir, com o Discord de mentira: sessão desconhecida não vê nada; no servidor vê o servidor;
 // código certo vê a sala; depois de 10 códigos errados nem o certo é testado
 const discord = async (id) => ({ 'i-servidor': { guildId: '1' }, 'i-grupo': { guildId: null } })[id] ?? null;
@@ -146,6 +166,12 @@ for (let i = 0; i < 4; i++) assert.equal((await publisher('Bia', 'errada')).repl
 assert.equal((await publisher('Bia', 'errada')).reply.code, 'bloqueado');
 assert.equal((await publisher('Bia')).reply.code, 'bloqueado');
 assert.equal((await fetch(`${http}/me`, { headers: { Authorization: 'Bearer segredo' } })).status, 429);
+
+// atrás do nginx (conexão interna) o IP é o último X-Forwarded-For: quem errou a senha não bloqueia os outros
+const fwd = (ip, pass = 'errada') => fetch(`${http}/me`, { headers: { Authorization: `Bearer ${pass}`, 'X-Forwarded-For': ip } }).then((r) => r.status);
+for (let i = 0; i < 5; i++) await fwd('1.1.1.1, 9.9.9.9');
+assert.equal(await fwd('9.9.9.9', 'segredo'), 429);
+assert.equal(await fwd('9.9.9.9, 8.8.8.8', 'segredo'), 403); // senha certa, sem sessão; só o último IP conta
 
 console.log('relay ok');
 process.exit(0);

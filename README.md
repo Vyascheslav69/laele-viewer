@@ -134,7 +134,25 @@ No Pterodactyl:
    - `CLOUDFLARE_TUNNEL_TOKEN` (opcional, veja abaixo) em `server/.env`
 5. Ligue o servidor. O console mostra `Endereço público: https://….trycloudflare.com`. Coloque esse host no URL Mapping do portal. No laele viewer, o endereço do servidor é esse mesmo.
 
-Sem `CLOUDFLARE_TUNNEL_TOKEN`, o endereço muda a cada reinício. Para um **endereço fixo**:
+**Sem Cloudflare (recomendado num servidor próprio):** a Cloudflare pode bloquear o domínio por passar vídeo ao vivo pelo plano grátis. Num servidor com IP próprio, deixe o nginx do servidor na frente:
+
+1. Aponte um subdomínio (registro A) para o IP do servidor. Se o DNS estiver na Cloudflare, deixe a nuvem **cinza** (só DNS).
+2. No Pterodactyl, crie a alocação no IP `127.0.0.1` (a porta não fica aberta na internet, só o nginx acessa) e coloque `TUNEL=nao` nas variáveis ou em `server/.env`.
+3. Copie [docs/nginx.conf](docs/nginx.conf) para o servidor, troque o domínio e a porta e rode `certbot --nginx -d live.seudominio.com`.
+4. No portal do Discord: URL Mapping `/` = `live.seudominio.com` e redirect `https://live.seudominio.com/auth/callback`. No laele viewer, o endereço do servidor é `https://live.seudominio.com`.
+
+O relay manda uma cópia do vídeo para cada pessoa que assiste: 5 pessoas numa live de ~4 Mbps pedem ~20 Mbps de upload do servidor.
+
+**Só com o painel (sem acesso à máquina):** não dá para pôr nginx na frente, então o próprio relay fala HTTPS na porta da alocação. O Discord aceita porta no URL Mapping.
+
+1. No painel, anote o IP e a porta da alocação (ex.: `45.10.20.30:25570`) e aponte o registro A do subdomínio para esse IP.
+2. Tire o certificado no seu PC com o acme.sh por registro TXT (`renovar-certificado.bat` faz a renovação) e envie `fullchain.cer` e a chave (`….key`) para a pasta `server/` pelo gerenciador de arquivos do painel.
+3. Variáveis (painel ou `server/.env`): `TUNEL=nao`, `TLS_CERT=fullchain.cer`, `TLS_KEY=livetest.laeleviewer.site.key` (caminhos a partir de `server/`).
+4. No portal do Discord: URL Mapping `/` = `livetest.laeleviewer.site:25570` e redirect `https://livetest.laeleviewer.site:25570/auth/callback`. No laele viewer, o mesmo endereço com `https://`.
+
+O certificado vale 90 dias: renove no PC, reenvie os dois arquivos e reinicie o servidor. Confira se a hospedagem permite streaming de vídeo (uma cópia por pessoa assistindo).
+
+Sem `CLOUDFLARE_TUNNEL_TOKEN` (e sem `TUNEL=nao`), o endereço muda a cada reinício. Para um **endereço fixo** pela Cloudflare:
 
 1. Pegue um domínio. Um grátis serve: o [DigitalPlat FreeDomain](https://dash.domain.digitalplat.org) dá nomes como `seunome.dpdns.org`. Um domínio pago `.xyz` custa poucos reais por ano.
 2. Adicione o domínio na Cloudflare (plano grátis) e troque os nameservers dele para os que a Cloudflare indicar.
