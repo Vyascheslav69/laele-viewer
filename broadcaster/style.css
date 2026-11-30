@@ -136,6 +136,8 @@ h1 {
 [data-state='error'] #status { color: #ff9ec0; }
 .viewers { display: flex; align-items: center; gap: 6px; margin: 2px 0 0; font-size: 14px; color: var(--lilac); }
 .viewers[hidden] { display: none; }
+.room-code { padding: 0 8px; font: inherit; font-weight: 600; letter-spacing: 0.08em; color: var(--lilac); background: none; border: 1px solid var(--orchid); border-radius: 999px; cursor: pointer; }
+.room-code:hover { background: rgb(192 132 252 / 0.15); }
 .viewers svg { width: 16px; height: 16px; fill: none; stroke: var(--orchid); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 .field { display: grid; gap: 8px; align-content: start; min-height: 0; }

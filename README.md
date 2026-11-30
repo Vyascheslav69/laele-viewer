@@ -146,9 +146,11 @@ Entre num canal de voz do servidor → ícone de atividades (🚀) → escolha o
 
 - A barra de baixo lista quem está transmitindo. Clique num nome para mostrá-lo na tela selecionada (a de borda mais clara).
 - O botão à direita alterna entre uma e duas telas.
-- Passe o mouse sobre uma tela para ver o som e a tela cheia. O vídeo começa mudo (regra de autoplay). Esc sai da tela cheia.
+- Passe o mouse sobre uma tela para ver o som e a tela cheia. O som só começa depois do primeiro clique (regra de autoplay); cada tela lembra o volume da última vez. Esc sai da tela cheia.
 
-Teste sem Discord: abra http://localhost:5173 (ou o endereço do túnel) no navegador.
+**Quem vê o quê**: quem transmite numa call de um servidor com o bot aparece só para quem abre a atividade naquele servidor. O relay pergunta ao Discord, com o token do bot, onde cada atividade foi aberta. Fora de call, ou numa call de grupo/DM, o laele viewer mostra um **código de sala** e quem assiste digita o código no campo da barra. O endereço aberto no navegador não mostra nada. Limite: alguém na call pode copiar o número da sessão da atividade para uma pessoa de fora.
+
+Teste sem Discord: rode um relay sem `DISCORD_BOT_TOKEN` (relay de teste); aí tudo aparece para todos em http://localhost:5173.
 
 ## Levar o servidor para outro computador
 

@@ -256,6 +256,7 @@ function setState(state, text) {
   app.dataset.state = state;
   statusEl.textContent = text;
   $('viewers').hidden = state !== 'live';
+  if (state !== 'live') $('room').hidden = true;
   const busy = state === 'connecting' || state === 'live';
   $('edit').disabled = busy;
   // Ao vivo dá para trocar tela e qualidade; só durante a conexão fica travado.
@@ -330,7 +331,7 @@ function connect(server, name, password) {
     sock.onmessage = (e) => {
       clearTimeout(timer);
       const msg = JSON.parse(e.data);
-      if (msg.type === 'ok') resolve(sock);
+      if (msg.type === 'ok') resolve(Object.assign(sock, { room: msg.room }));
       else reject(new Error(msg.code));
     };
   });
@@ -488,6 +489,9 @@ async function start() {
   try {
     ws = await connect(server, name, password);
     showViewers(0);
+    // Fora de call num servidor com o bot: quem assiste digita este código na atividade.
+    $('room').hidden = !ws.room;
+    $('room-code').textContent = ws.room ?? '';
     ws.onmessage = (e) => {
       const msg = JSON.parse(e.data);
       if (msg.type === 'viewers') showViewers(msg.count);
@@ -545,6 +549,17 @@ async function start() {
     setState('error', `Não deu para transmitir: ${msg}`);
   }
 }
+
+$('room-code').onclick = async () => {
+  const code = $('room-code').textContent;
+  try {
+    await navigator.clipboard.writeText(code);
+    $('room-code').textContent = 'Copiado!';
+    setTimeout(() => $('room-code').textContent === 'Copiado!' && ($('room-code').textContent = code), 1200);
+  } catch (e) {
+    log('erro', `não copiou o código da sala: ${e.message}`);
+  }
+};
 
 function showViewers(n) {
   $('viewers-text').textContent = n === 0 ? 'Ninguém assistindo ainda' : n === 1 ? '1 pessoa assistindo' : `${n} pessoas assistindo`;

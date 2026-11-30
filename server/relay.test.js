@@ -13,7 +13,7 @@ writeFileSync(process.env.PASSWORD_FILE, 'Senha:\nsegredo\n');
 process.env.PORT = '0';
 process.env.DISCORD_BOT_TOKEN = ''; // teste sem conectar ao Discord
 process.env.DISCORD_CLIENT_SECRET = 'segredo-de-teste'; // assina as sessões (o login fica desligado sem o bot)
-const { server, makeSession, sessionUser, visibleIn, completeKeyframe } = await import('./relay.js');
+const { server, makeSession, sessionUser, viewerScopes, canSee, normRoom, completeKeyframe } = await import('./relay.js');
 await once(server, 'listening');
 const base = `ws://127.0.0.1:${server.address().port}`;
 
@@ -32,23 +32,32 @@ assert.equal((await publisher('Ana', 'errada')).reply.code, 'senha');
 // publica e repassa config
 const juan = await publisher('Júlia');
 assert.equal(juan.reply.type, 'ok');
+// fora de call (aqui, sem login do Discord) a transmissão ganha código de sala
+assert.match(juan.reply.room, /^[A-Z2-9]{3}-[A-Z2-9]{3}$/);
+const room = normRoom(juan.reply.room);
 juan.ws.send(JSON.stringify({ type: 'config', video: { codec: 'vp8' } }));
 await new Promise((r) => setTimeout(r, 50));
 
 // nome repetido (sem acento/maiúscula) é recusado
 assert.equal((await publisher(' JULIA ')).reply.code, 'nome');
 
-// lista
-const list = await (await fetch(`http://127.0.0.1:${server.address().port}/streams`)).json();
+// lista (relay sem bot: não há como conferir a sessão, aparece tudo)
+const { streams: list } = await (await fetch(`http://127.0.0.1:${server.address().port}/streams`)).json();
 assert.deepEqual(list.map((s) => s.name), ['Júlia']);
-// sem login do Discord a transmissão não tem servidor: aparece em qualquer um
-const inGuild = await (await fetch(`http://127.0.0.1:${server.address().port}/streams?guild=123`)).json();
-assert.deepEqual(inGuild.map((s) => s.name), ['Júlia']);
-// com servidor: só no próprio (página fora do Discord vê todas)
-assert.equal(visibleIn({ guildId: '1' }, '1'), true);
-assert.equal(visibleIn({ guildId: '1' }, '2'), false);
-assert.equal(visibleIn({ guildId: '1' }, null), true);
-assert.equal(visibleIn({ guildId: null }, '2'), true);
+
+// quem pode assistir, com o Discord de mentira: sessão desconhecida não vê nada; no servidor vê o servidor;
+// código certo vê a sala; depois de 10 códigos errados a sessão para de testar códigos
+const discord = async (id) => ({ 'no-servidor': { guildId: '1' }, 'no-grupo': { guildId: null } })[id] ?? null;
+assert.equal(normRoom(' k7p-29q '), 'K7P29Q');
+assert.equal(await viewerScopes('nao-existe', null, discord), null);
+assert.equal(await viewerScopes(undefined, null, discord), null);
+assert.deepEqual([...(await viewerScopes('no-servidor', null, discord))], ['g:1']);
+assert.equal(canSee({ scope: 'g:1' }, await viewerScopes('no-servidor', null, discord)), true);
+assert.equal(canSee({ scope: 'g:2' }, await viewerScopes('no-servidor', null, discord)), false);
+assert.deepEqual([...(await viewerScopes('no-grupo', room.toLowerCase(), discord))], [`r:${room}`]);
+for (let i = 0; i < 10; i++) await viewerScopes('no-grupo', `ZZZZZ${'ABCDEFGHJK'[i]}`, discord);
+assert.deepEqual([...(await viewerScopes('no-grupo', room, discord))], []);
+assert.equal(canSee({ scope: 'g:1' }, null), false);
 
 // espectador recebe config, ignora delta até chegar quadro-chave; quem transmite fica sabendo que tem 1 assistindo
 const countMsg = nextMsg(juan.ws);
@@ -56,7 +65,7 @@ const viewer = new WebSocket(`${base}/ws/watch/${list[0].id}`);
 const firstMsg = nextMsg(viewer); // o relay manda a config logo na conexão
 assert.equal((await firstMsg).video.codec, 'vp8');
 assert.deepEqual(await countMsg, { type: 'viewers', count: 1 });
-const listed = await (await fetch(`http://127.0.0.1:${server.address().port}/streams`)).json();
+const { streams: listed } = await (await fetch(`http://127.0.0.1:${server.address().port}/streams`)).json();
 assert.equal(listed[0].viewers, 1);
 const got = [];
 viewer.on('message', (d, bin) => bin && got.push(d[9]));

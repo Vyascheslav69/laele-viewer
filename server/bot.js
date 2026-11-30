@@ -28,6 +28,18 @@ export const enabled = !!client; // há token (o bot pode estar conectando ou ca
 export const ready = () => !!client?.isReady();
 export const applicationId = () => client?.application?.id;
 
+// Onde uma sessão da atividade foi aberta, segundo o Discord: { guildId } (null em DM ou grupo), ou null se não existe.
+export async function activityInstance(instanceId) {
+  if (!client?.isReady()) throw new Error('bot fora do ar');
+  try {
+    const { location } = await client.rest.get(`/applications/${applicationId()}/activity-instances/${encodeURIComponent(instanceId)}`);
+    return { guildId: location?.guild_id ?? null };
+  } catch (e) {
+    if (e.status === 404) return null;
+    throw e;
+  }
+}
+
 // Quem é a pessoa no Discord: o apelido no servidor e a call em que ela está (servidor da call primeiro;
 // fora de call, o primeiro servidor onde ela está). null se ela não está em nenhum servidor do bot.
 export async function member(userId) {

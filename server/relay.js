@@ -3,8 +3,9 @@
 //   tipo 0 = vídeo quadro-chave, 1 = vídeo delta, 2 = áudio (Opus)
 // Texto (JSON): hello/ok/error na entrada do laele viewer, "config" (codecs) repassado aos espectadores,
 // "viewers" (quantos assistem) para o laele viewer e "ping" (apontar na tela) entre espectadores.
+// Quem pode assistir: ver "quem pode assistir" abaixo.
 import { createServer } from 'node:http';
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { WebSocketServer } from 'ws';
@@ -130,12 +131,62 @@ export const sameName = (a, b) => {
   return norm(a) === norm(b);
 };
 const idOf = (name) => Buffer.from(name).toString('base64url');
-// Cada transmissão aparece só no servidor do Discord de quem transmite (o da call, senão o primeiro em que a pessoa está).
-// Sem servidor de um dos lados (nome digitado, ou página aberta fora do Discord) aparece para todos.
-// shortcut: é organização, não segurança; quem tem o endereço do túnel pode pedir a lista de outro servidor.
-export const visibleIn = (stream, guild) => !guild || !stream.guildId || stream.guildId === guild;
 
-const streams = new Map(); // id -> { name, config, viewers: Set<WebSocket>, publisher, avatar }
+/* ---------- quem pode assistir ---------- */
+
+// Cada transmissão tem um escopo: 'g:<servidor>' (quem transmite está numa call de um servidor com o bot) ou
+// 'r:<código>' (fora de call, em grupo/DM ou sem login do Discord: o laele viewer mostra o código da sala).
+// A atividade manda o número da sessão (instance_id, que o Discord põe no endereço dela) e o relay pergunta ao Discord
+// onde ela foi aberta: trocar o servidor no endereço não adianta e o endereço aberto no navegador não vê nada.
+// shortcut: quem está na call pode copiar o número da sessão para alguém de fora; fechar isso exigiria login do Discord.
+const ROOM_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // sem 0/O, 1/I/L
+export const newRoom = () => Array.from(randomBytes(6), (b) => ROOM_CHARS[b % ROOM_CHARS.length]).join('');
+// "k7p-29q", "K7P 29Q" e "K7P29Q" são o mesmo código.
+export const normRoom = (s) => {
+  const code = String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return code.length === 6 ? code : null;
+};
+export const showRoom = (code) => `${code.slice(0, 3)}-${code.slice(3)}`;
+
+// Sem bot configurado (relay de teste) não há como confirmar a sessão: tudo aparece para todos.
+const INSTANCE_TTL = 60_000;
+const instances = new Map(); // instance_id -> { at, place: Promise<{ guildId } | null>, wrongRooms: Set }
+function instanceOf(instanceId, lookup) {
+  if (!/^[\w-]{1,128}$/.test(instanceId ?? '')) return null;
+  const now = Date.now();
+  let c = instances.get(instanceId);
+  if (c && now - c.at < INSTANCE_TTL) return c;
+  if (instances.size > 5000) for (const [k, v] of instances) if (now - v.at > INSTANCE_TTL) instances.delete(k);
+  c = { at: now, wrongRooms: c?.wrongRooms ?? new Set(), place: null };
+  c.place = lookup(instanceId).catch((e) => {
+    console.error(`Bot: não consegui conferir a sessão da atividade (${e.message})`);
+    instances.delete(instanceId); // erro do Discord não fica guardado: tenta de novo no próximo pedido
+    return null;
+  });
+  instances.set(instanceId, c);
+  return c;
+}
+
+// O que esta atividade pode ver: null (nada), 'tudo' (relay de teste) ou um Set de escopos.
+// room: código digitado; um código errado conta, e depois de 10 códigos errados a sessão para de testar códigos.
+// lookup: quem pergunta ao Discord (troca só no teste).
+export async function viewerScopes(instanceId, room, lookup = bot.enabled && bot.activityInstance) {
+  if (!lookup) return 'tudo';
+  const c = instanceOf(instanceId, lookup);
+  const place = c && (await c.place);
+  if (!place) return null;
+  const scopes = new Set();
+  if (place.guildId) scopes.add(`g:${place.guildId}`);
+  const code = normRoom(room);
+  if (code && c.wrongRooms.size < 10) {
+    if ([...streams.values()].some((s) => s.scope === `r:${code}`)) scopes.add(`r:${code}`);
+    else c.wrongRooms.add(code);
+  }
+  return scopes;
+}
+export const canSee = (stream, scopes) => scopes === 'tudo' || !!scopes?.has(stream.scope);
+
+const streams = new Map(); // id -> { name, scope, config, viewers: Set<WebSocket>, publisher, avatar }
 
 const send = (ws, msg) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(msg));
 // Quem transmite vê no laele viewer quantas pessoas estão assistindo.
@@ -203,7 +254,6 @@ function onPublish(ws, ip) {
       if (pass !== 'ok') return send(ws, { type: 'error', code: pass }), ws.close(4003, pass);
       let name = String(hello.name ?? '').trim().slice(0, 32);
       let call = null;
-      let guildId = null;
       let avatarUrl = null;
       if (discordLogin()) {
         // Com login do Discord o nome digitado não vale: ninguém transmite com o nome de outra pessoa.
@@ -212,8 +262,7 @@ function onPublish(ws, ip) {
         const who = await bot.member(userId).catch(() => null);
         if (!who) return send(ws, { type: 'error', code: 'discord' }), ws.close(4003, 'fora dos servidores');
         name = who.name.trim().slice(0, 32);
-        call = who.channel; // o bot sempre avisa na call em que a pessoa está
-        guildId = call?.guildId ?? who.guildId;
+        call = who.channel; // o bot sempre avisa na call em que a pessoa está (só vê calls de servidores)
         avatarUrl = who.avatar;
         if (ws.readyState !== ws.OPEN) return; // desistiu enquanto conferia
       }
@@ -222,9 +271,12 @@ function onPublish(ws, ip) {
         return send(ws, { type: 'error', code: 'nome' }), ws.close(4009, 'nome em uso');
       }
       id = idOf(name);
-      stream = { name, guildId, config: null, viewers: new Set(), publisher: ws, avatar: null };
+      let room = null;
+      if (!call) do room = newRoom(); while ([...streams.values()].some((s) => s.scope === `r:${room}`));
+      const scope = call ? `g:${call.guildId}` : `r:${room}`;
+      stream = { name, scope, config: null, viewers: new Set(), publisher: ws, avatar: null };
       streams.set(id, stream);
-      console.log(`+ ${name} começou a transmitir`);
+      console.log(`+ ${name} começou a transmitir${room ? ' numa sala com código' : ''}`);
       if (avatarUrl) loadAvatar(stream, avatarUrl).catch((e) => console.error(`  sem foto de ${name} (${e.message})`));
       // Aviso no Discord com o link da atividade, na call em que a pessoa está (login do Discord).
       stream.announcement = bot
@@ -237,7 +289,7 @@ function onPublish(ws, ip) {
           console.error(`Bot: não consegui avisar no Discord (${e.message})`);
           return null;
         });
-      return send(ws, { type: 'ok' });
+      return send(ws, room ? { type: 'ok', room: showRoom(room) } : { type: 'ok' });
     }
 
     if (!isBinary) {
@@ -280,9 +332,12 @@ function onPublish(ws, ip) {
   });
 }
 
-function onWatch(ws, id) {
+async function onWatch(ws, id, params) {
+  const scopes = await viewerScopes(params.get('instance'), params.get('sala'));
   const stream = streams.get(id);
-  if (!stream) return ws.close(4004, 'não encontrado');
+  if (ws.readyState !== ws.OPEN) return;
+  // Sem permissão responde igual a "não existe": não dá para descobrir quem transmite em outro servidor.
+  if (!stream || !canSee(stream, scopes)) return ws.close(4004, 'não encontrado');
   ws.needKey = true;
   stream.viewers.add(ws);
   sendViewers(stream);
@@ -332,12 +387,17 @@ export const server = createServer((req, res) => {
   if (req.method === 'GET' && url.pathname === '/streams') {
     const tela = String(req.headers['x-tela'] ?? '');
     if (/^\d{1,5}x\d{1,5}( [a-z0-9-]{1,12})?$/.test(tela)) console.log(`  atividade: área de ${tela}`);
-    const guild = /^\d{1,20}$/.test(url.searchParams.get('guild')) ? url.searchParams.get('guild') : null;
-    const list = [...streams]
-      .filter(([, s]) => s.config && visibleIn(s, guild))
-      .map(([id, s]) => ({ id, name: s.name, viewers: s.viewers.size, avatar: !!s.avatar }));
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    return res.end(JSON.stringify(list));
+    const room = normRoom(url.searchParams.get('sala'));
+    return viewerScopes(url.searchParams.get('instance'), room).then((scopes) => {
+      if (!scopes) return res.writeHead(403).end();
+      const list = [...streams]
+        .filter(([, s]) => s.config && canSee(s, scopes))
+        .map(([id, s]) => ({ id, name: s.name, viewers: s.viewers.size, avatar: !!s.avatar }));
+      // sala: o código digitado vale (true), não vale (false) ou nenhum foi digitado (null).
+      const sala = room && scopes !== 'tudo' ? scopes.has(`r:${room}`) : null;
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ streams: list, sala }));
+    });
   }
   // Servidores/calls onde o bot pode avisar. Só para quem tem a senha (os nomes dos servidores não são públicos).
   if (req.method === 'GET' && url.pathname === '/auth/config') {
@@ -345,8 +405,13 @@ export const server = createServer((req, res) => {
     return res.end(JSON.stringify({ discord: discordLogin(), clientId: bot.applicationId() ?? null }));
   }
   if (req.method === 'POST' && url.pathname === '/auth/discord') return onDiscordCode(req, res);
-  const avatar = req.method === 'GET' && url.pathname.startsWith('/avatar/') && streams.get(url.pathname.slice(8))?.avatar;
-  if (avatar) return res.writeHead(200, { 'Content-Type': avatar.type, 'Cache-Control': 'private, max-age=300' }).end(avatar.body);
+  if (req.method === 'GET' && url.pathname.startsWith('/avatar/')) {
+    const stream = streams.get(url.pathname.slice(8));
+    return viewerScopes(url.searchParams.get('instance'), url.searchParams.get('sala')).then((scopes) => {
+      if (!stream?.avatar || !canSee(stream, scopes)) return res.writeHead(404).end();
+      res.writeHead(200, { 'Content-Type': stream.avatar.type, 'Cache-Control': 'private, max-age=300' }).end(stream.avatar.body);
+    });
+  }
   // Nome no servidor do dono da sessão (só para quem tem a senha).
   if (req.method === 'GET' && url.pathname === '/me') {
     const pass = tryPassword(clientIp(req), (req.headers.authorization ?? '').replace(/^Bearer /, ''));
@@ -387,10 +452,10 @@ function serveStatic(req, res) {
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 });
 server.on('upgrade', (req, socket, head) => {
-  const { pathname } = new URL(req.url, 'http://relay');
+  const { pathname, searchParams } = new URL(req.url, 'http://relay');
   const watch = pathname.match(/^\/ws\/watch\/([A-Za-z0-9_-]+)$/);
   if (pathname !== '/ws/publish' && !watch) return socket.destroy();
-  wss.handleUpgrade(req, socket, head, (ws) => (watch ? onWatch(ws, watch[1]) : onPublish(ws, clientIp(req))));
+  wss.handleUpgrade(req, socket, head, (ws) => (watch ? onWatch(ws, watch[1], searchParams) : onPublish(ws, clientIp(req))));
 });
 
 server.listen(PORT, HOST, () => console.log(`Relay ouvindo em ${HOST}:${server.address().port}`));

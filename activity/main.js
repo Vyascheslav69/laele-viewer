@@ -5,12 +5,21 @@ import '@fontsource-variable/figtree';
 // Modo em que o Discord mostra a atividade (em foco, janelinha ou quadrado da grade): vai para o log do relay com o tamanho.
 let layoutMode = '';
 let sizeSent = false;
-// Servidor do Discord onde a atividade foi aberta: a lista mostra só quem transmite dele (fora do Discord, todos).
-const guildId = new URLSearchParams(location.search).get('guild_id');
+// Sessão da atividade (vem do SDK do Discord): o relay confere com o Discord em que servidor ela foi aberta e
+// mostra só as transmissões de lá, mais a sala do código digitado. Fora do Discord não aparece nada.
+let instanceId = null;
+let room = null; // código de sala digitado
+function access() {
+  const q = new URLSearchParams();
+  if (instanceId) q.set('instance', instanceId);
+  if (room) q.set('sala', room);
+  return q;
+}
 
 // Fora do Discord (navegador comum) não há frame_id e o SDK lançaria erro.
 if (new URLSearchParams(location.search).has('frame_id')) {
   const sdk = new DiscordSDK(import.meta.env.VITE_DISCORD_CLIENT_ID);
+  instanceId = sdk.instanceId;
   sdk
     .ready()
     .then(() =>
@@ -68,7 +77,7 @@ function gpuName() {
 
 function playWS(slot, id, onDrop) {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  const ws = new WebSocket(`${proto}://${location.host}/ws/watch/${id}`);
+  const ws = new WebSocket(`${proto}://${location.host}/ws/watch/${id}?${access()}`);
   ws.binaryType = 'arraybuffer';
   const ctx = slot.canvas.getContext('2d');
   let config = null;
@@ -199,11 +208,11 @@ function setAvatar(el, id) {
     avatarLoaded.set(id, false);
     const img = new Image();
     img.onload = () => (avatarLoaded.set(id, true), updateInfo());
-    img.src = `/avatar/${id}`;
+    img.src = `/avatar/${id}?${access()}`;
   }
   const has = !!info.get(id)?.avatar && avatarLoaded.get(id) === true;
   el.classList.toggle('has-avatar', has);
-  el.style.backgroundImage = has ? `url(/avatar/${id})` : '';
+  el.style.backgroundImage = has ? `url(/avatar/${id}?${access()})` : '';
 }
 
 function setCount(el, id) {
@@ -448,7 +457,7 @@ function renderChannels() {
   if (!live.length) {
     const p = document.createElement('p');
     p.className = 'empty';
-    p.textContent = 'Ninguém transmitindo agora.';
+    p.textContent = denied ? 'Abra pelo Discord para ver as transmissões.' : 'Ninguém transmitindo agora.';
     document.body.classList.remove('idle'); // sem ninguém no ar a barra fica à vista
     channelsEl.replaceChildren(p);
     return;
@@ -514,13 +523,18 @@ function autofill() {
   }
 }
 
+let denied = false; // o relay não reconheceu a sessão (página aberta fora do Discord)
+let pollTimer = null;
 async function poll() {
+  clearTimeout(pollTimer);
   try {
     // Ao abrir e a cada mudança: tamanho e modo de exibição vão para o log do relay (ajuda a acertar o layout).
     const headers = sizeSent ? {} : { 'X-Tela': `${innerWidth}x${innerHeight}${layoutMode && ` ${layoutMode}`}` };
     sizeSent = true;
-    const res = await fetch(guildId ? `/streams?guild=${encodeURIComponent(guildId)}` : '/streams', { headers });
-    const list = await res.json();
+    const res = await fetch(`/streams?${access()}`, { headers });
+    denied = res.status === 403;
+    const { streams: list, sala } = denied ? { streams: [] } : await res.json();
+    if (sala === false) roomRejected();
     info = new Map(list.map((s) => [s.id, s]));
     const next = list.map((s) => s.id).sort();
     if (next.join() !== live.join()) {
@@ -531,7 +545,21 @@ async function poll() {
   } catch {
     // servidor fora do ar: tenta de novo no próximo ciclo
   }
-  setTimeout(poll, 2500);
+  pollTimer = setTimeout(poll, 2500);
+}
+
+// Código de sala: transmissões fora de call ou de grupo/DM. O laele viewer de quem transmite mostra o código.
+const roomInput = document.getElementById('room-code');
+document.getElementById('room').onsubmit = (e) => {
+  e.preventDefault();
+  room = roomInput.value.trim() || null;
+  roomInput.placeholder = 'Código da sala';
+  poll();
+};
+function roomRejected() {
+  room = null;
+  roomInput.value = '';
+  roomInput.placeholder = 'Código não encontrado';
 }
 
 /* ---------- layout ---------- */
