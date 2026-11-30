@@ -137,7 +137,7 @@ No Pterodactyl:
 **Sem Cloudflare (recomendado num servidor próprio):** a Cloudflare pode bloquear o domínio por passar vídeo ao vivo pelo plano grátis. Num servidor com IP próprio, deixe o nginx do servidor na frente:
 
 1. Aponte um subdomínio (registro A) para o IP do servidor. Se o DNS estiver na Cloudflare, deixe a nuvem **cinza** (só DNS).
-2. No Pterodactyl, crie a alocação no IP `127.0.0.1` (a porta não fica aberta na internet, só o nginx acessa) e coloque `TUNEL=nao` nas variáveis ou em `server/.env`.
+2. No Pterodactyl, crie a alocação no IP `127.0.0.1` (a porta não fica aberta na internet, só o nginx acessa) e coloque `TUNEL=nao` nas variáveis ou em `server/.env`. O nginx chega ao servidor pela rede do Docker: coloque também `PROXY_CONFIAVEL` com o IP do Docker no host (geralmente `172.18.0.1`; `ip addr show pterodactyl0` mostra). Sem isso o relay não confia no IP que o nginx informa e todo mundo parece vir do mesmo IP.
 3. Copie [docs/nginx.conf](docs/nginx.conf) para o servidor, troque o domínio e a porta e rode `certbot --nginx -d live.seudominio.com`.
 4. No portal do Discord: URL Mapping `/` = `live.seudominio.com` e redirect `https://live.seudominio.com/auth/callback`. No laele viewer, o endereço do servidor é `https://live.seudominio.com`.
 

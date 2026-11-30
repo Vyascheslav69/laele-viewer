@@ -3,7 +3,8 @@
 // Variáveis: SERVER_PORT (o Pterodactyl define), SENHA_TRANSMISSOR, DISCORD_BOT_TOKEN, VITE_DISCORD_CLIENT_ID,
 // CLOUDFLARE_TUNNEL_TOKEN (opcional: endereço fixo), CLOUDFLARED (opcional: caminho do cloudflared),
 // TUNEL=nao (sem túnel: um nginx com HTTPS na frente, veja docs/nginx.conf, ou o próprio relay em HTTPS com
-// TLS_CERT e TLS_KEY, caminhos do certificado e da chave a partir da pasta server/; para hospedagem só com painel).
+// TLS_CERT e TLS_KEY, caminhos do certificado e da chave a partir da pasta server/; para hospedagem só com painel),
+// PROXY_CONFIAVEL (IP do nginx visto de dentro do Docker, para o relay aceitar o IP que ele informa).
 // Cada uma pode vir do painel ou de server/.env.
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');

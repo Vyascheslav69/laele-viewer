@@ -49,16 +49,21 @@ export const checkPassword = (p) => typeof p === 'string' && timingSafeEqual(sha
 const MAX_FAILS = 5;
 const LOCK_MS = 10 * 60_000;
 const fails = new Map(); // ip -> { count, last }
-// Túnel, Vite ou nginx na frente (conexão vinda desta máquina ou de rede interna, como a do Docker no Pterodactyl):
-// o IP vem do cabeçalho da Cloudflare ou do último X-Forwarded-For (o que o nginx acrescentou). De fora seria forjável.
-const INTERNAL = /^(::ffff:)?(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|^::1$|^f[cd]/i;
+// Túnel, Vite, Caddy ou nginx na frente: o IP vem do cabeçalho da Cloudflare ou do último X-Forwarded-For (o que o
+// proxy acrescentou). Só vale para conexões desta máquina ou de PROXY_CONFIAVEL (IPs separados por vírgula; terminado em
+// "." vale a faixa, ex.: "172.18." para o nginx do host chegando pela rede do Docker). De outro lugar seria forjável.
+const TRUSTED = String(process.env.PROXY_CONFIAVEL ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+const trustedProxy = (remote) => {
+  const ip = remote.replace(/^::ffff:/, '');
+  return /^127\.|^::1$/.test(ip) || TRUSTED.some((t) => (t.endsWith('.') ? ip.startsWith(t) : ip === t));
+};
 // Com HTTPS direto (TLS) não há proxy: qualquer cabeçalho de IP seria de quem acessa, então vale só a conexão.
 const clientIp = (req) => {
   const remote = req.socket.remoteAddress ?? '';
   if (TLS) return ipKey(remote);
   // Com nginx (TUNEL=nao) não há Cloudflare: um CF-Connecting-IP só pode ter vindo de quem acessa, forjado.
   const cf = process.env.TUNEL !== 'nao' && req.headers['cf-connecting-ip'];
-  const fwd = INTERNAL.test(remote) && (cf || String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim());
+  const fwd = trustedProxy(remote) && (cf || String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim());
   return ipKey(String(fwd || remote));
 };
 // 'ok', 'senha' (errada) ou 'bloqueado' (errou demais).
