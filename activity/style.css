@@ -272,7 +272,8 @@ canvas {
 .slot.muted .mute { background: var(--plum-2); box-shadow: 0 0 0 1px var(--violet); }
 .slot.muted .waves, .slot:not(.muted) .cross { display: none; }
 
-.full {
+.full,
+.close {
   display: grid;
   place-items: center;
   width: 36px;
@@ -284,9 +285,9 @@ canvas {
   cursor: pointer;
   transition: background 0.2s, transform 0.15s;
 }
-.full:hover { background: rgb(139 92 246 / 0.3); }
-.full:active { transform: scale(0.92); }
-.full svg { width: 20px; height: 20px; fill: none; stroke: var(--lilac); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.full:hover, .close:hover { background: rgb(139 92 246 / 0.3); }
+.full:active, .close:active { transform: scale(0.92); }
+.full svg, .close svg { width: 20px; height: 20px; fill: none; stroke: var(--lilac); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .slot:not(.is-full):not(.expanded) .exit,
 .slot.is-full .enter,
 .slot.expanded .enter { display: none; }
@@ -443,8 +444,7 @@ body.compact .notice { gap: 2px; padding: 8px; }
 body.compact .notice .sub { display: none; }
 body.compact .notice .title { font-size: 13px; }
 body.compact .badge { width: 40px; height: 40px; margin-bottom: 6px; font-size: 16px; }
-body.compact .signal { top: 6px; bottom: auto; left: 6px; padding: 4px; }
-body.compact .signal span { display: none; }
+body.compact .signal { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

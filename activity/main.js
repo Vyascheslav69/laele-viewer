@@ -9,6 +9,8 @@ let sizeSent = false;
 // mostra só as transmissões de lá, mais a sala do código digitado. Fora do Discord não aparece nada.
 let instanceId = null;
 let room = null; // código de sala digitado
+// Conta do Discord de quem abriu a atividade (sessão assinada pelo relay): a lista marca a própria transmissão.
+let session = null;
 function access() {
   const q = new URLSearchParams();
   if (instanceId) q.set('instance', instanceId);
@@ -26,13 +28,40 @@ if (new URLSearchParams(location.search).has('frame_id')) {
       sdk.subscribe('ACTIVITY_LAYOUT_MODE_UPDATE', ({ layout_mode }) => {
         layoutMode = ['foco', 'janelinha', 'grade'][layout_mode] ?? `modo${layout_mode}`;
         sizeSent = false;
-        // Janelinha ou quadrado da grade: só o vídeo, sem barras.
-        document.body.classList.toggle('compact', layout_mode !== 0);
+        compactMode = layout_mode !== 0;
+        updateCompact();
       })
     )
     .catch((e) => console.warn('modo de exibição do Discord:', e));
+  // Quem transmite já autorizou o app no laele viewer: prompt 'none' não pergunta de novo. Quem recusar não é perguntado outra vez.
+  let declined = false;
+  try { declined = localStorage.getItem('identificar') === 'nao'; } catch {}
+  if (!declined) {
+    sdk
+      .ready()
+      .then(() => sdk.commands.authorize({ client_id: import.meta.env.VITE_DISCORD_CLIENT_ID, response_type: 'code', state: '', prompt: 'none', scope: ['identify'] }))
+      .then(({ code }) => fetch('/auth/discord', { method: 'POST', body: JSON.stringify({ code }) }))
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`relay: ${r.status}`))))
+      .then((r) => {
+        session = r.session;
+        poll();
+      })
+      .catch((e) => {
+        if (e?.code === 4002 || /cancel/i.test(e?.message)) try { localStorage.setItem('identificar', 'nao'); } catch {} // recusou a autorização
+        console.warn('quem abriu a atividade:', e);
+      });
+  }
 }
-addEventListener('resize', () => (sizeSent = false));
+// Janelinha, quadrado da grade ou atividade pequena (nem sempre o Discord avisa o modo): só o vídeo, sem nada por cima.
+let compactMode = false;
+function updateCompact() {
+  document.body.classList.toggle('compact', compactMode || innerWidth < 520 || innerHeight < 340);
+}
+updateCompact();
+addEventListener('resize', () => {
+  sizeSent = false;
+  updateCompact();
+});
 
 const stage = document.getElementById('stage');
 const channelsEl = document.getElementById('channels');
@@ -197,6 +226,8 @@ function playWS(slot, id, onDrop) {
 let live = []; // ids transmitindo agora
 let info = new Map(); // id -> { viewers, avatar } (da lista do relay)
 let focused = 0;
+// Transmissões fechadas com "Fechar transmissão": o autofill não as reabre; só voltam com um clique na barra de cima.
+const closed = new Set();
 // Cor dos pontos que este espectador aponta na tela.
 const myHue = Math.floor(Math.random() * 360);
 
@@ -329,6 +360,13 @@ function createSlot(index) {
   el.addEventListener('focusin', () => setFocus(index));
 
   el.querySelector('.full').onclick = () => toggleFullscreen(slot);
+  el.querySelector('.close').onclick = () => {
+    if (document.fullscreenElement === el) document.exitFullscreen();
+    if (el.classList.contains('expanded')) setExpanded(null);
+    if (slot.path) closed.add(slot.path);
+    show(slot, null);
+    el.focus(); // a barra some junto com o vídeo: o foco fica na tela em vez de cair no fim da página
+  };
   slot.canvas.addEventListener('dblclick', (e) => !e.altKey && toggleFullscreen(slot)); // dois Alt+cliques apontam, não abrem
 
   slot.volume.oninput = () => setVolume(slot, Number(slot.volume.value));
@@ -480,6 +518,7 @@ function renderChannels() {
       b.append(dot, label, count);
       b.onclick = () => {
         const target = slots[focused];
+        closed.delete(path);
         // Já está na outra tela: troca as duas de lugar (a mesma transmissão nunca aparece duas vezes).
         const other = visible.find((s) => s !== target && s.path === path);
         if (other) show(other, target.path);
@@ -516,8 +555,10 @@ function autofill() {
       continue;
     }
     const used = visible.map((s) => s.path);
-    const next = live.find((p) => !used.includes(p));
+    // A própria transmissão não abre sozinha (continua clicável na barra de cima).
+    const next = live.find((p) => !used.includes(p) && !info.get(p)?.mine && !closed.has(p));
     if (next) show(slot, next);
+    else if (live.some((p) => !used.includes(p))) slot.setNotice('info', 'Escolha alguém na barra de cima'); // só sobrou a própria ou uma fechada
     else if (live.length) slot.setNotice('info', 'Só tem uma transmissão no ar agora');
     else slot.setNotice(null);
   }
@@ -531,6 +572,7 @@ async function poll() {
     // Ao abrir e a cada mudança: tamanho e modo de exibição vão para o log do relay (ajuda a acertar o layout).
     const headers = sizeSent ? {} : { 'X-Tela': `${innerWidth}x${innerHeight}${layoutMode && ` ${layoutMode}`}` };
     sizeSent = true;
+    if (session) headers['X-Session'] = session;
     const res = await fetch(`/streams?${access()}`, { headers });
     denied = res.status === 403;
     const { streams: list, sala } = denied ? { streams: [] } : await res.json();
