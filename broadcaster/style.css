@@ -46,9 +46,6 @@ small { color: var(--haze); font-size: 12.5px; }
 .error { margin: 0; color: #ff9ec0; min-height: 1.5em; }
 #app header .link { margin-top: 4px; }
 .links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-.linked { margin: 0; color: var(--haze); font-size: 14px; }
-#linked-name:not(:empty)::before { content: ': '; }
-#linked-name { color: var(--lilac); font-weight: 600; }
 
 /* ---------- barra da janela (no lugar da do sistema): arrastar, versão, minimizar e fechar ---------- */
 

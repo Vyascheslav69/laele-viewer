@@ -8,3 +8,5 @@ server/avisos-pendentes.json
 # certificado e chave do HTTPS direto (TLS_CERT/TLS_KEY)
 *.cer
 *.key
+# endereço do servidor embutido no laele viewer (gravado pelo GitHub Actions a partir de LAELE_SERVIDOR)
+broadcaster/servidor.json

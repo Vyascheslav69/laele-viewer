@@ -28,7 +28,7 @@ jobs:
 
           Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) ([política de assinatura](https://github.com/Vyascheslav69/laele-viewer/blob/main/CODE_SIGNING.md), [privacidade](https://github.com/Vyascheslav69/laele-viewer/blob/main/PRIVACY.md)).
 
-          Na primeira vez, preencha o endereço do servidor e a senha que o dono do servidor passar e clique em **Vincular conta do Discord**, com o Discord aberto no PC (não como administrador). Depois, o ícone ⓘ na barra do app avisa e instala as próximas versões.
+          Na primeira vez, clique em **Entrar com o Discord**, com o Discord aberto no PC (não como administrador), e autorize. Depois, o ícone ⓘ na barra do app avisa e instala as próximas versões.
           EOF
           )"
 
@@ -50,6 +50,14 @@ jobs:
           cache: npm
           cache-dependency-path: broadcaster/package-lock.json
       - run: npm ci
+      # Endereço do servidor embutido no app (variável ou secret LAELE_SERVIDOR do repositório; fora do git).
+      - name: Grava o endereço do servidor
+        shell: bash
+        env:
+          LAELE_SERVIDOR: ${{ vars.LAELE_SERVIDOR || secrets.LAELE_SERVIDOR }}
+        run: |
+          if [ -z "$LAELE_SERVIDOR" ]; then echo "::error::Defina LAELE_SERVIDOR em Settings > Secrets and variables > Actions"; exit 1; fi
+          node -e 'require("fs").writeFileSync("servidor.json", JSON.stringify({ servidor: process.env.LAELE_SERVIDOR }))'
       - run: npm run dist
       - name: Anexa o instalador à Release
         shell: bash

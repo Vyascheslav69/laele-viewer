@@ -1,4 +1,4 @@
-// Teste do relay: senha (e bloqueio), nome único, repasse de quadros, quadro-chave para quem entra no meio,
+// Teste do relay: senha (e bloqueio), modo Discord sem senha, limite por IP, nome único, repasse de quadros, quadro-chave para quem entra no meio,
 // contagem de quem assiste e apontar na tela.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -13,15 +13,15 @@ writeFileSync(process.env.PASSWORD_FILE, 'Senha:\nsegredo\n');
 process.env.PORT = '0';
 process.env.DISCORD_BOT_TOKEN = ''; // teste sem conectar ao Discord
 process.env.DISCORD_CLIENT_SECRET = 'segredo-de-teste'; // assina as sessões (o login fica desligado sem o bot)
-const { server, makeSession, sessionUser, viewerScopes, canSee, normRoom, ipKey, completeKeyframe } = await import('./relay.js');
+const { server, discord: fakeDiscord, makeSession, sessionUser, viewerScopes, canSee, normRoom, ipKey, completeKeyframe } = await import('./relay.js');
 await once(server, 'listening');
 const base = `ws://127.0.0.1:${server.address().port}`;
 
 const nextMsg = (ws) => once(ws, 'message').then(([d, bin]) => (bin ? d : JSON.parse(d)));
-async function publisher(name, password = 'segredo') {
-  const ws = new WebSocket(`${base}/ws/publish`);
+async function publisher(name, password = 'segredo', headers = {}, extra = {}) {
+  const ws = new WebSocket(`${base}/ws/publish`, { headers });
   await once(ws, 'open');
-  ws.send(JSON.stringify({ name, password }));
+  ws.send(JSON.stringify({ name, password, ...extra }));
   return { ws, reply: await nextMsg(ws) };
 }
 const frame = (kind, byte) => Buffer.from([kind, 0, 0, 0, 0, 0, 0, 0, 0, byte]);
@@ -134,9 +134,9 @@ const http = `http://127.0.0.1:${server.address().port}`;
 assert.deepEqual(await (await fetch(`${http}/auth/config`)).json(), { discord: false, clientId: null });
 assert.equal((await fetch(`${http}/auth/discord`, { method: 'POST', body: '{"code":"x"}' })).status, 503);
 
-// "quem sou eu" exige a senha e uma sessão válida
-assert.equal((await fetch(`${http}/me`)).status, 401);
-assert.equal((await fetch(`${http}/me`, { headers: { Authorization: 'Bearer segredo', 'X-Session': 'x' } })).status, 403);
+// "quem sou eu" exige uma sessão válida
+assert.equal((await fetch(`${http}/me`)).status, 403);
+assert.equal((await fetch(`${http}/me`, { headers: { 'X-Session': 'x' } })).status, 403);
 
 // sessão assinada: aceita a própria, recusa id trocado ou assinatura mexida
 const session = makeSession('123456789012345678');
@@ -165,13 +165,38 @@ assert.equal((await publisher('julia')).reply.type, 'ok');
 for (let i = 0; i < 4; i++) assert.equal((await publisher('Bia', 'errada')).reply.code, 'senha');
 assert.equal((await publisher('Bia', 'errada')).reply.code, 'bloqueado');
 assert.equal((await publisher('Bia')).reply.code, 'bloqueado');
-assert.equal((await fetch(`${http}/me`, { headers: { Authorization: 'Bearer segredo' } })).status, 429);
 
 // atrás do nginx (conexão interna) o IP é o último X-Forwarded-For: quem errou a senha não bloqueia os outros
-const fwd = (ip, pass = 'errada') => fetch(`${http}/me`, { headers: { Authorization: `Bearer ${pass}`, 'X-Forwarded-For': ip } }).then((r) => r.status);
+const fwd = (ip, pass = 'errada') => publisher('Caio', pass, { 'X-Forwarded-For': ip }).then(({ ws, reply }) => (ws.close(), reply.code ?? reply.type));
 for (let i = 0; i < 5; i++) await fwd('1.1.1.1, 9.9.9.9');
-assert.equal(await fwd('9.9.9.9', 'segredo'), 429);
-assert.equal(await fwd('9.9.9.9, 8.8.8.8', 'segredo'), 403); // senha certa, sem sessão; só o último IP conta
+assert.equal(await fwd('9.9.9.9', 'segredo'), 'bloqueado');
+assert.equal(await fwd('9.9.9.9, 8.8.8.8', 'segredo'), 'ok'); // só o último IP conta
+await new Promise((r) => setTimeout(r, 50));
+
+// modo Discord (Discord de mentira): a sessão basta, sem senha
+fakeDiscord.login = () => true;
+const contas = { 42: { name: 'Bia', channel: null, avatar: null }, 43: { name: 'Davi', channel: null, avatar: null } };
+fakeDiscord.member = async (id) => contas[id] ?? null;
+const viaDiscord = (hello, ip = '7.7.7.7') => publisher(undefined, undefined, { 'X-Forwarded-For': ip }, hello);
+const bia = await viaDiscord({ session: makeSession('42') });
+assert.equal(bia.reply.type, 'ok');
+assert.match(bia.reply.room, /^[A-Z2-9]{3}-[A-Z2-9]{3}$/); // fora de call: código de sala
+// versão antiga do laele viewer manda "password" (até errada): aceito e ignorado
+assert.equal((await viaDiscord({ session: makeSession('43'), password: 'errada' })).reply.type, 'ok');
+// a mesma conta não abre duas transmissões, nem com o apelido de outro servidor
+contas[42].name = 'Bia no outro servidor';
+assert.equal((await viaDiscord({ session: makeSession('42') })).reply.code, 'conta');
+assert.equal((await viaDiscord({ name: 'Eva', password: 'segredo' })).reply.code, 'sessao'); // nome digitado não vale
+assert.equal((await viaDiscord({ session: makeSession('99') })).reply.code, 'discord'); // fora dos servidores do bot
+// /me só com a sessão
+const meOf = (session) => fetch(`${http}/me`, { headers: { 'X-Session': session } });
+assert.deepEqual(await (await meOf(makeSession('43'))).json(), { name: 'Davi' });
+assert.equal((await meOf('43.forjada')).status, 403);
+assert.equal((await meOf(makeSession('99'))).status, 404);
+// limite de 30 tentativas de transmitir por IP a cada 10 min
+for (let i = 0; i < 30; i++) assert.equal((await viaDiscord({ session: 'x' }, '6.6.6.6')).reply.code, 'sessao');
+assert.equal((await viaDiscord({ session: makeSession('43') }, '6.6.6.6')).reply.code, 'limite');
+assert.equal((await viaDiscord({ session: 'x' }, '6.6.6.7')).reply.code, 'sessao'); // outro IP não
 
 console.log('relay ok');
 process.exit(0);

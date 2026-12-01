@@ -3,9 +3,10 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('capture', {
   listSources: () => ipcRenderer.invoke('list-sources'),
   selectSource: (id) => ipcRenderer.invoke('select-source', id),
-  serverInfo: (server) => ipcRenderer.invoke('server-info', server),
-  discordLogin: (server, clientId) => ipcRenderer.invoke('discord-login', server, clientId),
-  me: (server, password, session) => ipcRenderer.invoke('me', server, password, session),
+  server: () => ipcRenderer.invoke('server'),
+  serverInfo: () => ipcRenderer.invoke('server-info'),
+  discordLogin: (clientId) => ipcRenderer.invoke('discord-login', clientId),
+  me: (session) => ipcRenderer.invoke('me', session),
   screenAccess: () => ipcRenderer.invoke('screen-access'),
   log: (level, message) => ipcRenderer.send('log', level, String(message)),
   openLogs: () => ipcRenderer.invoke('open-logs'),

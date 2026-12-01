@@ -36,33 +36,21 @@
     <form id="setup" class="view" hidden>
       <header>
         <h1>laele viewer</h1>
-        <p class="hint">Vincule sua conta do Discord (com o Discord aberto neste PC): o nome que seus amigos veem é o seu apelido no servidor. Fica salvo para as próximas vezes.</p>
+        <p class="hint">Entre com sua conta do Discord (com o Discord aberto neste PC): o nome que seus amigos veem é o seu apelido no servidor. Fica salvo para as próximas vezes.</p>
       </header>
 
-      <!-- Só em servidor sem login do Discord. -->
+      <!-- Só em relay de teste, sem login do Discord. -->
       <label id="name-field" class="field" hidden>
         <span>Seu nome</span>
         <input id="name" maxlength="32" autocomplete="off" />
       </label>
-
-      <label class="field">
-        <span>Endereço do servidor</span>
-        <input id="server" type="url" autocomplete="off" required />
-        <small>No PC do servidor: http://localhost:5173. Amigos: o endereço do túnel que o dono do servidor passar.</small>
-      </label>
-
-      <label class="field">
+      <label id="password-field" class="field" hidden>
         <span>Senha para transmitir</span>
-        <input id="password" type="password" autocomplete="off" required />
+        <input id="password" type="password" autocomplete="off" />
       </label>
-
-      <p id="linked" class="linked" hidden>
-        Conta do Discord vinculada<span id="linked-name"></span>.
-        <button id="unlink" class="link" type="button">Desvincular</button>
-      </p>
 
       <p id="setup-error" class="error" role="alert"></p>
-      <button id="setup-submit" class="primary" type="submit">Vincular conta do Discord</button>
+      <button id="setup-submit" class="primary" type="submit">Entrar com o Discord</button>
     </form>
 
     <main id="app" class="view" data-state="idle" hidden>
@@ -78,7 +66,7 @@
             Código da sala: <button id="room-code" class="room-code" type="button" title="Copiar"></button>
           </p>
           <div class="links">
-            <button id="edit" class="link" type="button">Alterar endereço ou senha</button>
+            <button id="edit" class="link" type="button">Desvincular conta</button>
           </div>
         </div>
       </header>

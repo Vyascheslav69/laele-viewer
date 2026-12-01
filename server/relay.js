@@ -38,12 +38,13 @@ if (!passwordLine) try {
 } catch {
   // arquivo ausente: cai na mensagem abaixo
 }
-if (!passwordLine) {
-  console.error('Falta a senha: defina SENHA_TRANSMISSOR ou copie SENHA-TRANSMISSOR.example.txt para SENHA-TRANSMISSOR.txt e escreva a senha na linha 2.');
+// Com login do Discord (DISCORD_CLIENT_SECRET e bot) a senha não é usada: a conta do Discord identifica quem transmite.
+if (!passwordLine && !(process.env.DISCORD_CLIENT_SECRET && bot.enabled)) {
+  console.error('Falta a senha (relay sem bot do Discord): defina SENHA_TRANSMISSOR ou crie SENHA-TRANSMISSOR.txt com a senha na linha 2.');
   process.exit(1);
 }
-const passwordHash = sha(passwordLine);
-export const checkPassword = (p) => typeof p === 'string' && timingSafeEqual(sha(p), passwordHash);
+const passwordHash = passwordLine ? sha(passwordLine) : null;
+export const checkPassword = (p) => !!passwordHash && typeof p === 'string' && timingSafeEqual(sha(p), passwordHash);
 
 // O endereço do túnel é público: depois de 5 senhas erradas o IP fica 10 minutos sem poder tentar (nem com a certa).
 const MAX_FAILS = 5;
@@ -86,7 +87,9 @@ export function tryPassword(ip, password) {
 // apelido no servidor e o aviso vai para a call em que a pessoa está. Sem isso, vale o nome digitado no laele viewer.
 const CLIENT_SECRET = process.env.DISCORD_CLIENT_SECRET;
 // Decide pela configuração, nunca pelo bot estar conectado agora: com o bot caído o relay recusa (não aceita nome digitado).
-const discordLogin = () => !!CLIENT_SECRET && bot.enabled;
+// Objeto exportado só para o teste trocar por um Discord de mentira.
+export const discord = { login: () => !!CLIENT_SECRET && bot.enabled, member: (id) => bot.member(id) };
+const discordLogin = () => discord.login();
 
 // Sessão = id do Discord assinado: nada fica guardado e ela continua valendo depois de reiniciar o relay.
 const sessionKey = CLIENT_SECRET ? sha(`laele-sessao:${CLIENT_SECRET}`) : null;
@@ -293,6 +296,9 @@ export function completeKeyframe(stream, msg) {
   return Buffer.concat([msg.subarray(0, 9), data.subarray(0, at), stream.paramSets, data.subarray(at)]);
 }
 
+// Tentativas de transmitir por IP (com ou sem sucesso): sem senha, qualquer conta dos servidores do bot pode tentar.
+const publishesPerIp = limiter(30);
+
 function onPublish(ws, ip) {
   let id = null;
   let stream = null;
@@ -310,8 +316,12 @@ function onPublish(ws, ip) {
       } catch {
         return ws.close(4002, 'hello inválido');
       }
-      const pass = tryPassword(ip, hello.password);
-      if (pass !== 'ok') return send(ws, { type: 'error', code: pass }), ws.close(4003, pass);
+      if (!publishesPerIp.hit(ip)) return send(ws, { type: 'error', code: 'limite' }), ws.close(4029, 'limite');
+      // Com login do Discord a sessão identifica a pessoa; o "password" de versões antigas do laele viewer é ignorado.
+      if (!discordLogin()) {
+        const pass = tryPassword(ip, hello.password);
+        if (pass !== 'ok') return send(ws, { type: 'error', code: pass }), ws.close(4003, pass);
+      }
       let name = String(hello.name ?? '').trim().slice(0, 32);
       let call = null;
       let avatarUrl = null;
@@ -319,7 +329,7 @@ function onPublish(ws, ip) {
         // Com login do Discord o nome digitado não vale: ninguém transmite com o nome de outra pessoa.
         const userId = sessionUser(hello.session);
         if (!userId) return send(ws, { type: 'error', code: 'sessao' }), ws.close(4003, 'sessão');
-        const who = await bot.member(userId).catch(() => null);
+        const who = await discord.member(userId).catch(() => null);
         if (!who) return send(ws, { type: 'error', code: 'discord' }), ws.close(4003, 'fora dos servidores');
         name = who.name.trim().slice(0, 32);
         call = who.channel; // o bot sempre avisa na call em que a pessoa está (só vê calls de servidores)
@@ -327,6 +337,12 @@ function onPublish(ws, ip) {
         if (ws.readyState !== ws.OPEN) return; // desistiu enquanto conferia
       }
       if (!name) return send(ws, { type: 'error', code: 'nome-vazio' }), ws.close(4002, 'nome');
+      // owner: conta do Discord vinculada no laele viewer; a atividade de quem transmite não abre a própria live sozinha.
+      const owner = sessionUser(hello.session);
+      // Uma transmissão por conta (o apelido muda de servidor para servidor, então o nome sozinho não garante).
+      if (owner && [...streams.values()].some((s) => s.owner === owner)) {
+        return send(ws, { type: 'error', code: 'conta' }), ws.close(4009, 'conta já transmitindo');
+      }
       if ([...streams.values()].some((s) => sameName(s.name, name))) {
         return send(ws, { type: 'error', code: 'nome' }), ws.close(4009, 'nome em uso');
       }
@@ -334,8 +350,7 @@ function onPublish(ws, ip) {
       let room = null;
       if (!call) do room = newRoom(); while ([...streams.values()].some((s) => s.scope === `r:${room}`));
       const scope = call ? `g:${call.guildId}` : `r:${room}`;
-      // owner: conta do Discord vinculada no laele viewer; a atividade de quem transmite não abre a própria live sozinha.
-      stream = { name, scope, config: null, viewers: new Set(), publisher: ws, avatar: null, owner: sessionUser(hello.session) };
+      stream = { name, scope, config: null, viewers: new Set(), publisher: ws, avatar: null, owner };
       streams.set(id, stream);
       console.log(`+ ${name} começou a transmitir${room ? ' numa sala com código' : ''}`);
       if (avatarUrl) loadAvatar(stream, avatarUrl).catch((e) => console.error(`  sem foto de ${name} (${e.message})`));
@@ -461,7 +476,7 @@ const handler = (req, res) => {
       res.end(JSON.stringify({ streams: list, sala }));
     });
   }
-  // Servidores/calls onde o bot pode avisar. Só para quem tem a senha (os nomes dos servidores não são públicos).
+  // O relay tem login do Discord? (e o id do app, para o laele viewer pedir a autorização)
   if (req.method === 'GET' && url.pathname === '/auth/config') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({ discord: discordLogin(), clientId: bot.applicationId() ?? null }));
@@ -474,13 +489,11 @@ const handler = (req, res) => {
       res.writeHead(200, { 'Content-Type': stream.avatar.type, 'Cache-Control': 'private, max-age=300' }).end(stream.avatar.body);
     });
   }
-  // Nome no servidor do dono da sessão (só para quem tem a senha).
+  // Nome no servidor do dono da sessão (a sessão assinada basta).
   if (req.method === 'GET' && url.pathname === '/me') {
-    const pass = tryPassword(clientIp(req), (req.headers.authorization ?? '').replace(/^Bearer /, ''));
-    if (pass !== 'ok') return res.writeHead(pass === 'bloqueado' ? 429 : 401).end();
     const userId = sessionUser(req.headers['x-session']);
     if (!userId) return res.writeHead(403).end();
-    return bot.member(userId).then((who) => {
+    return discord.member(userId).then((who) => {
       if (!who) return res.writeHead(404).end();
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify({ name: who.name }));

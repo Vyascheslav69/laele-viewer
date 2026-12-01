@@ -28,37 +28,36 @@ let startedAt = 0;
 
 /* ---------- dados salvos ---------- */
 
+// Versões antigas guardavam endereço e senha: o endereço agora é fixo e a conta do Discord basta.
+localStorage.removeItem('server');
+localStorage.removeItem('password');
 const settings = () => ({
-  name: localStorage.getItem('name') ?? '', // só em servidor sem login do Discord
-  server: localStorage.getItem('server') ?? 'http://localhost:5173',
-  password: localStorage.getItem('password') ?? '',
+  name: localStorage.getItem('name') ?? '', // só em relay de teste, sem login do Discord
   session: localStorage.getItem('session') ?? '', // login do Discord, assinado pelo relay
 });
-let askName = false; // o servidor não tem login do Discord: o nome é digitado
+let askName = false; // relay de teste sem login do Discord: nome e senha digitados
+let testPassword = ''; // senha do relay de teste, só enquanto o app está aberto
 let me = null; // { name } da conta do Discord vinculada
+const SERVER_DOWN = 'Não consegui falar com o servidor. Tente de novo em instantes.';
 
 // Erro de um ipcRenderer.invoke sem o prefixo "Error invoking remote method …".
 const ipcError = (e) => e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
 function showSetup(error = '') {
-  const s = settings();
-  $('name').value = s.name;
-  $('server').value = s.server;
-  $('password').value = s.password;
-  $('name-field').hidden = !askName;
-  // Conta já vinculada: trocar endereço ou senha não pede o vínculo de novo.
-  $('linked').hidden = !s.session;
-  $('linked-name').textContent = me?.name ?? '';
-  $('setup-submit').textContent = askName || s.session ? 'Salvar' : 'Vincular conta do Discord';
+  $('name').value = settings().name;
+  $('password').value = testPassword;
+  $('name-field').hidden = $('password-field').hidden = !askName;
+  $('setup-submit').textContent = askName ? 'Salvar' : 'Entrar com o Discord';
   $('setup-error').textContent = error;
   app.hidden = true;
   setupForm.hidden = false;
-  $(askName && !s.name ? 'name' : 'password').focus();
+  $(askName ? (settings().name ? 'password' : 'name') : 'setup-submit').focus();
 }
 
 function showApp() {
   const s = settings();
   $('who').textContent = s.session ? me?.name ?? '' : s.name;
+  $('edit').textContent = s.session ? 'Desvincular conta' : 'Trocar nome ou senha';
   setupForm.hidden = true;
   app.hidden = false;
   loadSources();
@@ -73,34 +72,33 @@ function showApp() {
 
 setupForm.onsubmit = async (e) => {
   e.preventDefault();
-  const server = $('server').value.trim().replace(/\/+$/, '');
   const submit = $('setup-submit');
-  localStorage.setItem('server', server);
-  localStorage.setItem('password', $('password').value);
   submit.disabled = true;
   try {
-    const { discord, clientId } = await window.capture.serverInfo(server);
+    const { discord, clientId } = await window.capture.serverInfo();
     if (!discord) {
       const name = $('name').value.trim();
-      if (!askName || !name) {
+      const password = $('password').value;
+      if (!askName || !name || !password) {
         askName = true;
-        return showSetup('Este servidor não tem login do Discord: escreva seu nome.');
+        return showSetup('Este servidor de teste não tem login do Discord: escreva seu nome e a senha.');
       }
       localStorage.setItem('name', name);
+      testPassword = password;
       localStorage.removeItem('session');
       return showApp();
     }
     askName = false;
     if (settings().session) return showApp();
-    if (!clientId) throw new Error('bot-fora'); // bot ainda conectando ou caído // já vinculada (se o servidor não aceitar a sessão, ele pede de novo)
+    if (!clientId) throw new Error('bot-fora'); // bot ainda conectando ou caído
     $('setup-error').textContent = 'Clique em "Autorizar" na janela que abriu no Discord…';
-    localStorage.setItem('session', await window.capture.discordLogin(server, clientId));
+    localStorage.setItem('session', await window.capture.discordLogin(clientId));
     me = null;
     showApp();
   } catch (error) {
     const msg = ipcError(error);
     const texts = {
-      servidor: `Não achei o servidor em ${server}. Ele está ligado?`,
+      servidor: SERVER_DOWN,
       'discord-fechado': 'Abra o Discord neste PC (o app do Discord, não o site) e tente de novo.',
       'discord-admin': 'O Discord está aberto como administrador e o Windows bloqueia a conexão. Feche o Discord e abra de novo normalmente (sem "Executar como administrador").',
       recusado: 'A autorização foi recusada no Discord.',
@@ -112,8 +110,8 @@ setupForm.onsubmit = async (e) => {
   }
 };
 
-$('edit').onclick = () => showSetup();
-$('unlink').onclick = () => {
+// "Desvincular conta" (ou, no relay de teste, trocar nome e senha).
+$('edit').onclick = () => {
   localStorage.removeItem('session');
   me = null;
   showSetup();
@@ -126,10 +124,10 @@ const log = (level, ...parts) => window.capture.log(level, parts.join(' '));
 /* ---------- conta do Discord: nome no servidor ---------- */
 
 async function refreshMe() {
-  const { server, password, session } = settings();
+  const { session } = settings();
   if (!session) return;
   try {
-    me = await window.capture.me(server, password, session);
+    me = await window.capture.me(session);
     $('who').textContent = me.name;
   } catch (e) {
     const code = ipcError(e);
@@ -318,15 +316,15 @@ function fitSize(w, h, res) {
   return [Math.round((w * scale) / 2) * 2, Math.round((h * scale) / 2) * 2];
 }
 
-function connect(server, name, password) {
+async function connect(name) {
+  const url = (await window.capture.server()).replace(/^http/, 'ws') + '/ws/publish';
   return new Promise((resolve, reject) => {
-    const url = server.replace(/^http/, 'ws') + '/ws/publish';
     const sock = new WebSocket(url);
     sock.binaryType = 'arraybuffer';
     const timer = setTimeout(() => (sock.close(), reject(new Error('servidor'))), 8000);
     // Com a conta vinculada o relay tira o nome e a call da sessão (e o bot sempre avisa na call).
     const { session } = settings();
-    sock.onopen = () => sock.send(JSON.stringify(session ? { session, password } : { name, password }));
+    sock.onopen = () => sock.send(JSON.stringify(session ? { session } : { name, password: testPassword }));
     sock.onerror = () => (clearTimeout(timer), reject(new Error('servidor')));
     sock.onmessage = (e) => {
       clearTimeout(timer);
@@ -424,7 +422,7 @@ async function goLive() {
   if (!ws) return;
   const fps = videoConfig.framerate;
   const keyframeEvery = fps * 2; // quem entra no meio espera no máximo 2 s
-  log('info', `transmitindo para ${settings().server}: tela ${cw}x${ch} -> ${width}x${height} ${fps} fps, ${videoConfig.codec}, ${videoConfig.bitrate / 1e6} Mbps`);
+  log('info', `transmitindo: tela ${cw}x${ch} -> ${width}x${height} ${fps} fps, ${videoConfig.codec}, ${videoConfig.bitrate / 1e6} Mbps`);
 
   clearInterval(pump);
   // close() descarta o que o codificador antigo ainda tinha na fila (quadros do tamanho velho).
@@ -482,12 +480,12 @@ function liveChange(fn) {
 }
 
 async function start() {
-  const { name, server, password } = settings();
+  const { name } = settings();
   if (!selectedId) return setState('error', 'Escolha uma tela ou janela para mostrar.');
 
   setState('connecting', 'Conectando ao servidor…');
   try {
-    ws = await connect(server, name, password);
+    ws = await connect(name);
     showViewers(0);
     // Fora de call num servidor com o bot: quem assiste digita este código na atividade.
     $('room').hidden = !ws.room;
@@ -505,7 +503,7 @@ async function start() {
       if (ws) log('erro', `conexão com o servidor caiu (código ${e.code}${e.reason ? `, ${e.reason}` : ''})`);
       if (!ws) return;
       stop();
-      setState('error', `A conexão com o servidor caiu. Ele ainda está ligado em ${server}?`);
+      setState('error', 'A conexão com o servidor caiu. Tente de novo em instantes.');
     };
 
     await openSource();
@@ -534,18 +532,20 @@ async function start() {
     const msg = err.message;
     log('erro', 'falha ao iniciar a transmissão:', err.stack ?? msg);
     stop();
-    if (msg === 'senha') return showSetup('Senha errada. Confira com quem cuida do servidor.');
-    if (msg === 'bloqueado') return showSetup('Muitas senhas erradas seguidas. Espere 10 minutos e tente de novo.');
+    if (msg === 'senha') return (askName = true), showSetup('Senha errada. Confira com quem cuida do servidor.');
+    if (msg === 'bloqueado') return (askName = true), showSetup('Muitas senhas erradas seguidas. Espere 10 minutos e tente de novo.');
+    if (msg === 'limite') return setState('error', 'Muitas tentativas de transmitir seguidas. Espere alguns minutos e tente de novo.');
+    if (msg === 'conta') return setState('error', 'Sua conta já está transmitindo em outro lugar. Pare aquela transmissão e tente de novo.');
     if (msg === 'nome') {
       const who = settings().session ? me?.name ?? 'você' : name;
-      return setState('error', `Já tem alguém transmitindo como ${who}.${settings().session ? '' : ' Troque seu nome em "Alterar endereço ou senha".'}`);
+      return setState('error', `Já tem alguém transmitindo como ${who}.${settings().session ? '' : ' Troque seu nome em "Trocar nome ou senha".'}`);
     }
     if (msg === 'sessao') {
       localStorage.removeItem('session');
       return showSetup('Este servidor pede a conta do Discord vinculada.');
     }
     if (msg === 'discord') return setState('error', 'Sua conta do Discord não está em nenhum servidor do bot (ou o bot está fora do ar).');
-    if (msg === 'servidor') return setState('error', `Não achei o servidor em ${server}. Ele está ligado? O endereço do túnel mudou?`);
+    if (msg === 'servidor') return setState('error', SERVER_DOWN);
     setState('error', `Não deu para transmitir: ${msg}`);
   }
 }
@@ -648,5 +648,5 @@ window.capture.onUpdateProgress((pct) => {
   updateStatus.textContent = pct < 100 ? `Baixando… ${pct}%` : 'Instalando… o laele viewer fecha e abre de novo sozinho.';
 });
 
-if (settings().password && (settings().session || settings().name)) showApp();
+if (settings().session) showApp();
 else showSetup();
