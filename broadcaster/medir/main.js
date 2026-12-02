@@ -47,7 +47,11 @@ while ($sw.Elapsed.TotalSeconds -lt $secs) {
   $tree = @{ $root = 1 }
   do { $added = $false; foreach ($p in $all) { if ($tree.ContainsKey([int]$p.ParentProcessId) -and -not $tree.ContainsKey([int]$p.ProcessId)) { $tree[[int]$p.ProcessId] = 1; $added = $true } } } while ($added)
   $perf = @(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object { $tree.ContainsKey([int]$_.IDProcess) })
-  $cpu = ($perf | Measure-Object PercentProcessorTime -Sum).Sum / $cores
+  # CPU pelo tempo de processador acumulado (o contador formatado é inteiro por processo e zera processos leves).
+  $t = $sw.Elapsed.TotalSeconds
+  $tot = (@(Get-Process -Id @($tree.Keys) -ErrorAction SilentlyContinue) | ForEach-Object { $_.TotalProcessorTime.TotalSeconds } | Measure-Object -Sum).Sum
+  $cpu = if ($null -ne $prevTot) { [Math]::Max(0.0, ($tot - $prevTot) / ($t - $prevT) / $cores * 100) } else { 0 }
+  $prevTot = $tot; $prevT = $t
   $mem = ($perf | Measure-Object WorkingSetPrivate -Sum).Sum / 1MB
   $byType = @{}
   foreach ($e in Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine) {
