@@ -379,9 +379,13 @@ toggleBtn.onclick = () => (ws ? stop() : start());
 
 // A própria captura já reduz para a qualidade escolhida (mantém a proporção, nunca aumenta): o quadro sai pronto
 // para o codificador, sem passar por um canvas.
+// Windows: o Chromium busca o quadro da captura num relógio próprio e entrega com ~2 batidas de atraso; pedir 120
+// (o envio continua em 30/60 pelo pump) derrubou o atraso de ~105 para ~40 ms (medir/).
+// shortcut: Mac e Linux seguem pedindo a taxa do envio até alguém medir lá (npx electron medir).
+const CAPTURE_FPS = navigator.userAgentData?.platform === 'Windows' ? 120 : 0;
 const captureConstraints = () => {
   const { res, fps } = quality();
-  return { frameRate: fps, width: { max: MAX_WIDTH[res] }, height: { max: Number(res) } };
+  return { frameRate: Math.max(fps, CAPTURE_FPS), width: { max: MAX_WIDTH[res] }, height: { max: Number(res) } };
 };
 
 // Captura a tela/janela escolhida; numa troca ao vivo substitui a anterior.
