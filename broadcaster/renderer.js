@@ -506,7 +506,7 @@ function openNative() {
       resolve(n);
     };
     addEventListener('message', onPort);
-    window.capture.nativeOpen().then((reason) => {
+    window.capture.nativeOpen().catch((e) => ipcError(e)).then((reason) => {
       if (!reason) return; // a porta chega pela mensagem
       removeEventListener('message', onPort);
       log('info', `ajudante nativo indisponível: ${reason}`);
