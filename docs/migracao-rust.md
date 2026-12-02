@@ -340,3 +340,21 @@ Estimativa da opção A no Windows: CPU ~1–1,5% no total, memória ~240 MB (o 
 - Falta no teste e precisa no módulo de verdade: relógio que repete o último quadro com a tela parada, troca de
   tela/qualidade ao vivo, janela que muda de tamanho, som, queda para o WebCodecs se o nativo falhar, e testar em placas
   AMD e Intel (AMF e QSV pelo mesmo Media Foundation).
+
+## 12. App com o ajudante nativo (laele-captura, dezembro de 2026)
+
+Integrado como executável ajudante por sistema (`docs/modulo-nativo.md`). Medido no app inteiro (vídeo pelo ajudante,
+som pelo app como antes), intercalado com o WebCodecs forçado (`LAELE_SEM_NATIVO=1`), 2 rodadas de 30 s, mesma máquina
+e mesma tela da seção 11:
+
+| Pedido | Vídeo | CPU | GPU | Memória | Atraso p50 / p95 | Quadros novos/s | Perdidos em 30 s |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1080p30 | WebCodecs | 4,7% | 6% | 264 MB | 36–52 / 39–57 ms | 29,2 | 24–25 |
+| 1080p30 | nativo | 1,6% | 6% | 213 MB | 39 / 40–41 ms | 30,0 | 0 |
+| 1080p60 | WebCodecs | 6,4% | 11% | 279 MB | 52 / 56 ms | 55,7 | 120–139 |
+| 1080p60 | nativo | 1,8% | 12% | 228 MB | 39 / 40–41 ms | 60,0 | 0–1 |
+
+Teste funcional (relay local, quatro espectadores): troca de tela ao vivo (inclusive para janela parada), 720p e
+30 → 60 fps ao vivo, som contínuo, quem entra no meio vê a primeira imagem em 0,9 a 1,8 s, e matar o ajudante no meio
+volta ao WebCodecs em menos de 1 s sem derrubar ninguém. Mac e Linux: compilam (`cargo check`), mas não rodaram numa
+máquina de verdade; roteiros em `broadcaster/nativo/macos/TESTAR.md` e `broadcaster/nativo/linux/TESTAR.md`.
