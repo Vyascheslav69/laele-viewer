@@ -1,5 +1,6 @@
 // Medição repetível do laele viewer: CPU, GPU e memória do app, atraso de ponta a ponta e quadros perdidos.
 // Uso (na pasta broadcaster):  npx electron medir --res 1080 --fps 60 --segundos 30 --rotulo antes
+//   --mudo  padrão sem som (a captura de som não recebe nada; separa o custo do som)
 //   --app <executável>  mede um laele viewer instalado em vez do código desta pasta.
 // Sobe um relay local de teste (porta 8790, sem bot), abre o padrão de teste em tela cheia na tela principal, abre o
 // laele viewer com dados num diretório temporário (não mexe na conta vinculada de verdade), escolhe o padrão,
@@ -150,7 +151,7 @@ app.whenReady().then(async () => {
 
     const { bounds } = screen.getPrimaryDisplay();
     const pattern = new BrowserWindow({ ...bounds, frame: false, fullscreen: true, title: 'laele medir', webPreferences: { backgroundThrottling: false } });
-    pattern.loadFile(path.join(__dirname, 'padrao.html'));
+    pattern.loadFile(path.join(__dirname, 'padrao.html'), { query: process.argv.includes('--mudo') ? { mudo: '1' } : {} });
 
     const viewer = new BrowserWindow({ show: false, webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false } });
     const result = new Promise((resolve, reject) =>
@@ -210,7 +211,8 @@ app.whenReady().then(async () => {
       gpuPct: { media: avg('gpu'), max: max('gpu') },
       codificadorGpuPct: { media: avg('enc'), max: max('enc') },
       ...seen,
-      quadrosPerdidos: Math.max(0, Math.round(Number(FPS) * SECONDS - seen.quadrosDecodificados)),
+      // Quadros com imagem nova (quadro repetido não conta): o que faltou para FPS × segundos.
+      quadrosPerdidos: Math.max(0, Math.round(Number(FPS) * SECONDS - seen.quadrosDistintos)),
     };
     console.log(JSON.stringify(out, null, 2));
     fs.appendFileSync(path.join(__dirname, 'resultados.jsonl'), JSON.stringify(out) + '\n');
