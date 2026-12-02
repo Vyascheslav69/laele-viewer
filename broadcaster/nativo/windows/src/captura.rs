@@ -37,7 +37,6 @@ enum Aviso {
     Comando(Comando),
     // O número é a geração da captura ou do codificador: avisos de um que já foi trocado são ignorados.
     Quadro(u32),
-    Fechou(u32),
     PedeEntrada(u32),
     TemSaida(u32),
 }
@@ -102,13 +101,6 @@ pub fn rodar() -> Result<(), Erro> {
                     return Ok(());
                 }
                 Some(Aviso::Quadro(g)) => t.quadro(g)?,
-                Some(Aviso::Fechou(g)) => {
-                    if let Some(c) = t.captura.as_mut().filter(|c| c.ger == g && !c.avisada) {
-                        c.avisada = true;
-                        c.fechada = true;
-                        comum::erro("a fonte foi fechada; repetindo o último quadro", false);
-                    }
-                }
                 Some(Aviso::PedeEntrada(g)) => {
                     if let Some(c) = t.cod.as_mut().filter(|c| c.ger == g) {
                         c.pedidos += 1;
@@ -220,24 +212,40 @@ struct Captura {
     _item: GraphicsCaptureItem,
     tamanho: SizeInt32,
     ger: u32,
-    janela: Option<HWND>,
-    fechada: bool,
-    avisada: bool,
+    origem: Origem,
+    sumiu: bool,
+}
+
+enum Origem {
+    Janela(HWND),
+    Monitor(HMONITOR),
+}
+
+impl Origem {
+    unsafe fn existe(&self) -> bool {
+        match *self {
+            Origem::Janela(h) => IsWindow(Some(h)).as_bool(),
+            Origem::Monitor(h) => GetMonitorInfoW(h, &mut MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() }).as_bool(),
+        }
+    }
 }
 
 impl Captura {
     unsafe fn abrir(gpu: &Gpu, fonte: &Fonte, ger: u32, tx: &Sender<Aviso>) -> Result<Captura, Erro> {
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-        let janela = fonte.e_janela().then(|| HWND(fonte.numero().unwrap_or(0) as usize as _));
-        let item: GraphicsCaptureItem = if let Some(hwnd) = janela {
-            if !IsWindow(Some(hwnd)).as_bool() {
-                return Err(format!("a janela {} não existe mais", fonte.id).into());
-            }
-            interop.CreateForWindow(hwnd)?
+        let origem = if fonte.e_janela() {
+            Origem::Janela(HWND(fonte.numero().unwrap_or(0) as usize as _))
         } else {
             let monitores = monitores();
             let i = escolher_monitor(&monitores.iter().map(|m| m.1.clone()).collect::<Vec<_>>(), fonte.limites.as_ref());
-            interop.CreateForMonitor(monitores.get(i).ok_or("nenhum monitor")?.0)?
+            Origem::Monitor(monitores.get(i).ok_or("nenhum monitor")?.0)
+        };
+        if !origem.existe() {
+            return Err(format!("{} não existe mais", fonte.id).into());
+        }
+        let item: GraphicsCaptureItem = match origem {
+            Origem::Janela(h) => interop.CreateForWindow(h)?,
+            Origem::Monitor(h) => interop.CreateForMonitor(h)?,
         };
         let tamanho = item.Size()?;
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&gpu.d3d, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, tamanho)?;
@@ -250,13 +258,8 @@ impl Captura {
             let _ = txq.send(Aviso::Quadro(ger));
             Ok(())
         }))?;
-        let txf = tx.clone();
-        item.Closed(&TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new(move |_, _| {
-            let _ = txf.send(Aviso::Fechou(ger));
-            Ok(())
-        }))?;
         sessao.StartCapture()?;
-        Ok(Captura { pool, sessao, _item: item, tamanho, ger, janela, fechada: false, avisada: false })
+        Ok(Captura { pool, sessao, _item: item, tamanho, ger, origem, sumiu: false })
     }
 }
 
@@ -620,12 +623,11 @@ impl Transmissao {
     /// Chamado depois de cada aviso e a cada batida do relógio: quadro novo vai se o ritmo aceita; tela parada (ou fonte fechada)
     /// repete o último. Codificador sem pedido de entrada: espera (o quadro novo continua guardado).
     unsafe fn enviar(&mut self, relogio: bool) -> Result<(), Erro> {
-        // O evento Closed do WGC precisa de uma DispatcherQueue nesta thread; olhar a janela a cada batida é mais simples.
-        if let Some(cap) = self.captura.as_mut().filter(|c| relogio && !c.fechada) {
-            if cap.janela.is_some_and(|h| !IsWindow(Some(h)).as_bool()) {
-                let _ = self.tx.send(Aviso::Fechou(cap.ger));
-                cap.fechada = true;
-            }
+        // Janela fechada ou monitor desligado: avisa uma vez e segue repetindo o último quadro; o app decide.
+        // (O evento Closed do WGC precisa de uma DispatcherQueue nesta thread; olhar a cada batida é mais simples.)
+        if let Some(cap) = self.captura.as_mut().filter(|c| relogio && !c.sumiu && !c.origem.existe()) {
+            cap.sumiu = true;
+            comum::erro("a fonte foi fechada; repetindo o último quadro", false);
         }
         let agora = self.agora();
         let (Some(cod), Some(nv12)) = (self.cod.as_mut(), self.ultimo.as_ref()) else { return Ok(()) };
