@@ -18,6 +18,7 @@ let selectedId = null;
 let captured = null;
 let lastFrame = null;
 let pump = null;
+let encodeFresh = null; // chamado a cada quadro novo da captura (definido em goLive)
 let videoEncoder = null;
 let audioEncoder = null;
 let audioQueue = [];
@@ -402,7 +403,8 @@ async function openSource() {
   // Se a janela capturada fechar, encerra a transmissão.
   track.onended = () => stop();
 
-  // Com a tela parada o Chrome quase não manda quadros: guardamos o último e codificamos a quadros/s constantes.
+  // Cada quadro novo vai direto para o codificador; com a tela parada o Chrome quase não manda quadros, então o último
+  // fica guardado e o relógio de goLive repete.
   const reader = new MediaStreamTrackProcessor({ track }).readable.getReader();
   (async () => {
     for (;;) {
@@ -411,6 +413,7 @@ async function openSource() {
       if (track !== captured) return value.close(); // captura trocada
       lastFrame?.close();
       lastFrame = value;
+      encodeFresh?.();
     }
   })();
 }
@@ -425,7 +428,6 @@ async function goLive() {
   const videoConfig = await pickVideoConfig(width, height, res, wantedFps);
   if (!ws) return;
   const fps = videoConfig.framerate;
-  const keyframeEvery = fps * 2; // quem entra no meio espera no máximo 2 s
   log('info', `transmitindo: tela ${cw}x${ch} -> ${width}x${height} ${fps} fps, ${videoConfig.codec}, ${videoConfig.bitrate / 1e6} Mbps`);
 
   clearInterval(pump);
@@ -440,13 +442,15 @@ async function goLive() {
 
   let canvas = null;
   let ctx = null;
-  let frameNo = 0;
-  pump = setInterval(() => {
-    if (audioEncoder) pumpAudio(startedAt);
-    if (!lastFrame) return;
+  const interval = 1000 / fps;
+  let due = 0; // quando o próximo quadro deve sair
+  let lastKey = -Infinity;
+  const encodeLast = () => {
     // Codificador atrasado: pula este quadro em vez de acumular fila.
     if (videoEncoder.encodeQueueSize > 2) return;
-    const timestamp = (performance.now() - startedAt) * 1000;
+    const now = performance.now();
+    due = Math.max(due, now) + interval;
+    const timestamp = (now - startedAt) * 1000;
     let frame;
     if (lastFrame.displayWidth === width && lastFrame.displayHeight === height) {
       frame = new VideoFrame(lastFrame, { timestamp }); // mesma imagem, sem cópia
@@ -456,11 +460,20 @@ async function goLive() {
       ctx.drawImage(lastFrame, 0, 0, width, height);
       frame = new VideoFrame(canvas, { timestamp });
     }
-    const keyFrame = forceKey || frameNo++ % keyframeEvery === 0;
+    const keyFrame = forceKey || now - lastKey >= 2000; // quem entra no meio espera no máximo 2 s
+    if (keyFrame) lastKey = now;
     forceKey = false;
     videoEncoder.encode(frame, { keyFrame });
     frame.close();
-  }, 1000 / fps);
+  };
+  // Quadro novo: codifica na hora em vez de esperar o relógio. Aceita até meio quadro adiantado (a captura chega com
+  // folga irregular) e na média sai `fps` por segundo.
+  encodeFresh = () => performance.now() >= due - interval / 2 && encodeLast();
+  // Tela parada (sem quadros novos): repete o último.
+  pump = setInterval(() => {
+    if (audioEncoder) pumpAudio(startedAt);
+    if (lastFrame && performance.now() >= due + interval / 2) encodeLast();
+  }, interval);
 
   const parts = [`Ao vivo em ${height}p ${fps} fps.`];
   if (fps < wantedFps) parts.push('Este PC não aguenta 60 fps, então ficou em 30.');
@@ -580,6 +593,7 @@ function stop() {
   sock?.close();
   window.capture.stopAudio();
   clearInterval(pump);
+  encodeFresh = null;
   for (const enc of [videoEncoder, audioEncoder]) if (enc?.state === 'configured') enc.close();
   videoEncoder = audioEncoder = null;
   audioQueue = [];
