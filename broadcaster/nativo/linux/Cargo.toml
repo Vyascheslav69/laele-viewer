@@ -11,3 +11,10 @@ path = "src/main.rs"
 [dependencies]
 laele-comum = { path = "../comum" }
 serde_json = { workspace = true }
+
+# Nada aqui exige biblioteca de desenvolvimento para compilar: o x11rb fala o protocolo X direto pelo socket, e o
+# libva é aberto em tempo de execução (libloading). Assim o AppImage abre em qualquer PC, com ou sem VA-API.
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", default-features = false, features = ["shm", "composite", "randr", "damage"] }
+libloading = "0.8"
+libc = "0.2"
