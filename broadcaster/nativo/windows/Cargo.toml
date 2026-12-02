@@ -1,0 +1,13 @@
+[package]
+name = "laele-captura-windows"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "laele-captura-windows"
+path = "src/main.rs"
+
+[dependencies]
+laele-comum = { path = "../comum" }
+serde_json = { workspace = true }

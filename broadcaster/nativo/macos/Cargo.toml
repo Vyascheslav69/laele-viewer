@@ -1,0 +1,13 @@
+[package]
+name = "laele-captura-macos"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "laele-captura-macos"
+path = "src/main.rs"
+
+[dependencies]
+laele-comum = { path = "../comum" }
+serde_json = { workspace = true }
