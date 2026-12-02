@@ -18,4 +18,9 @@ contextBridge.exposeInMainWorld('capture', {
   checkUpdate: () => ipcRenderer.invoke('check-update'),
   installUpdate: () => ipcRenderer.invoke('install-update'),
   onUpdateProgress: (cb) => ipcRenderer.on('update-progress', (_, pct) => cb(pct)),
+  // Ajudante nativo: devolve o motivo quando não há; havendo, a porta chega à página por window.postMessage.
+  nativeOpen: () => ipcRenderer.invoke('nativo-abrir'),
 });
+
+// Uma MessagePort não atravessa o contextBridge: vai para a página como mensagem da própria janela.
+ipcRenderer.on('nativo-porta', (e) => window.postMessage('laele-nativo', '*', e.ports));

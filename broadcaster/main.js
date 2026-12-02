@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, desktopCapturer, ipcMain, nativeImage, screen, session, shell, systemPreferences } = require('electron');
+const { app, BrowserWindow, Menu, MessageChannelMain, Tray, desktopCapturer, ipcMain, nativeImage, screen, session, shell, systemPreferences } = require('electron');
 const { execFile, spawn } = require('child_process');
 const { randomBytes } = require('crypto');
 const net = require('net');
@@ -76,7 +76,7 @@ let otherList = null;
 async function fetchSources() {
   const list = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } });
   for (const s of list) thumbs.set(s.id, `data:image/jpeg;base64,${s.thumbnail.toJPEG(75).toString('base64')}`);
-  screens = list.filter((s) => s.id.startsWith('screen:')).map((s) => ({ id: s.id, name: s.name }));
+  screens = list.filter((s) => s.id.startsWith('screen:')).map((s) => ({ id: s.id, name: s.name, display_id: s.display_id }));
   return list;
 }
 
@@ -454,6 +454,83 @@ ipcMain.handle('audio-stop', () => {
   excludedPid = null;
 });
 
+/* ---------- ajudante nativo laele-captura (captura + H.264 fora do Chromium; contrato: docs/modulo-nativo.md) ---------- */
+
+const NATIVO = `laele-captura-${{ win32: 'windows', darwin: 'macos', linux: 'linux' }[process.platform]}${process.platform === 'win32' ? '.exe' : ''}`;
+const NATIVO_DIR = app.isPackaged ? path.join(process.resourcesPath, 'nativo') : path.join(__dirname, 'nativo', 'target', 'release');
+let helper = null;
+
+// Para o ajudante: "parar" e, se não sair em 2 s, mata.
+function stopHelper() {
+  const h = helper;
+  helper = null;
+  if (!h || h.exitCode !== null) return;
+  h.stdin.end('{"cmd":"parar"}\n');
+  setTimeout(() => h.exitCode === null && h.kill(), 2000).unref();
+}
+
+// Abre o ajudante e entrega à página uma porta: ela manda os comandos por ali e recebe os pacotes (já no formato do
+// relay) e os eventos. Devolve o motivo quando não há ajudante (a página fica no WebCodecs).
+ipcMain.handle('nativo-abrir', (e) => {
+  stopHelper();
+  if (process.env.LAELE_SEM_NATIVO === '1') return 'LAELE_SEM_NATIVO=1';
+  const bin = path.join(NATIVO_DIR, NATIVO);
+  if (!fs.existsSync(bin)) return `sem o binário ${bin}`;
+  const h = spawn(bin, [], { windowsHide: true });
+  helper = h;
+  const { port1, port2 } = new MessageChannelMain();
+  const toPage = (msg) => helper === h && port1.postMessage(msg);
+  h.on('error', (err) => (log('erro', 'nativo: não abriu:', err.message), toPage({ evento: 'saiu', motivo: err.message })));
+  h.on('close', (code, signal) => { // depois de ler toda a saída (o 'exit' pode vir antes do último evento)
+    log(code === 0 ? 'info' : 'erro', `nativo: saiu (código ${code ?? signal})`);
+    toPage({ evento: 'saiu', motivo: `saiu com código ${code ?? signal}` });
+    port1.close();
+  });
+  h.stdin.on('error', () => {}); // ajudante já fechou: o 'exit' avisa
+  h.stderr.setEncoding('utf8');
+  h.stderr.on('data', (d) => d.split(/\r?\n/).filter(Boolean).forEach((l) => log('aviso', 'nativo:', l)));
+
+  // Saída: [u32 LE tamanho][tipo u8][timestamp f64 LE][dados]. Tipo 255 = evento JSON; o resto vai direto para a página.
+  let buf = Buffer.alloc(0);
+  h.stdout.on('data', (chunk) => {
+    buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+    while (buf.length >= 4 && buf.length >= 4 + buf.readUInt32LE(0)) {
+      const msg = buf.subarray(4, 4 + buf.readUInt32LE(0));
+      buf = buf.subarray(4 + msg.length);
+      if (msg[0] !== 255) {
+        toPage(new Uint8Array(msg)); // cópia do tamanho exato (o Buffer da leitura é maior e seria copiado inteiro)
+        continue;
+      }
+      let ev;
+      try {
+        ev = JSON.parse(msg.subarray(9).toString());
+      } catch {
+        log('erro', 'nativo: evento ilegível');
+        continue;
+      }
+      log(ev.evento === 'erro' ? (ev.fatal ? 'erro' : 'aviso') : 'info', 'nativo:', ev);
+      toPage(ev);
+    }
+  });
+
+  port1.on('message', ({ data }) => {
+    if (helper !== h) return;
+    if (data.cmd === 'parar') return stopHelper();
+    // Tela: o ajudante acha o monitor pelo display_id e pelos limites (screen.getAllDisplays, em DIP).
+    const display_id = data.fonte && screens.find((s) => s.id === data.fonte.id)?.display_id;
+    if (display_id) {
+      const d = screen.getAllDisplays().find((x) => String(x.id) === display_id);
+      Object.assign(data.fonte, { display_id, ...(d && { limites: d.bounds }) });
+    }
+    log('info', 'nativo <-', data);
+    h.stdin.write(`${JSON.stringify(data)}\n`);
+  });
+  port1.on('close', () => helper === h && stopHelper()); // a página recarregou ou fechou
+  port1.start();
+  e.sender.postMessage('nativo-porta', null, [port2]);
+  return null;
+});
+
 app.whenReady().then(() => {
   // Pelo id direto: sem getSources (que trava a janela) e funciona com a janela que acabou de sair do minimizado.
   session.defaultSession.setDisplayMediaRequestHandler((_, callback) => callback({ video: { id: selectedId, name: selectedId } }));
@@ -495,5 +572,6 @@ app.whenReady().then(() => {
 app.on('will-quit', () => {
   if (capturing) capture.stop();
   winHelper?.kill();
+  stopHelper(); // entrada fechada também faz o ajudante parar, mesmo que o app saia antes dos 2 s
   log('info', 'app fechado');
 });
