@@ -58,6 +58,38 @@ jobs:
         run: |
           if [ -z "$LAELE_SERVIDOR" ]; then echo "::error::Defina LAELE_SERVIDOR em Settings > Secrets and variables > Actions"; exit 1; fi
           node -e 'require("fs").writeFileSync("servidor.json", JSON.stringify({ servidor: process.env.LAELE_SERVIDOR }))'
+      # Ajudante nativo laele-captura (docs/modulo-nativo.md). Se não compilar, o instalador sai sem ele e o app usa o
+      # WebCodecs: os passos não derrubam o job e o package.json só copia o binário que existir.
+      # rustup já vem nos runners: sem action de terceiros num job que pode escrever na Release.
+      - name: Instala o Rust
+        continue-on-error: true
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          if [ "$RUNNER_OS" = macOS ]; then rustup target add aarch64-apple-darwin x86_64-apple-darwin; fi
+      - name: Bibliotecas do ajudante (Linux)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libclang-dev libpipewire-0.3-dev libva-dev libdbus-1-dev libx11-dev libxrandr-dev
+      - name: Compila o ajudante nativo
+        continue-on-error: true
+        shell: bash
+        working-directory: broadcaster/nativo
+        run: |
+          case "$RUNNER_OS" in
+            Windows) cargo build --release -p laele-captura-windows ;;
+            Linux) cargo build --release -p laele-captura-linux ;;
+            macOS)
+              # Um binário universal (Apple e Intel) serve aos dois dmg.
+              cargo build --release -p laele-captura-macos --target aarch64-apple-darwin
+              cargo build --release -p laele-captura-macos --target x86_64-apple-darwin
+              mkdir -p target/release
+              lipo -create -output target/release/laele-captura-macos \
+                target/aarch64-apple-darwin/release/laele-captura-macos target/x86_64-apple-darwin/release/laele-captura-macos
+              ;;
+          esac
+          ls -l target/release/laele-captura-*
       - run: npm run dist
       - name: Anexa o instalador à Release
         shell: bash

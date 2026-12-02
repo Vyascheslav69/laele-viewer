@@ -31,6 +31,12 @@
       "en-US"
     ],
     "win": {
+      "extraResources": [
+        {
+          "from": "nativo/target/release/laele-captura-windows.exe",
+          "to": "nativo/laele-captura-windows.exe"
+        }
+      ],
       "target": "nsis",
       "icon": "build/icon.png"
     },
@@ -54,12 +60,24 @@
           ]
         }
       ],
+      "extraResources": [
+        {
+          "from": "nativo/target/release/laele-captura-macos",
+          "to": "nativo/laele-captura-macos"
+        }
+      ],
       "icon": "build/icon.png",
       "category": "public.app-category.video",
       "identity": "-",
       "artifactName": "laele-viewer-${version}-mac-${arch}.${ext}"
     },
     "linux": {
+      "extraResources": [
+        {
+          "from": "nativo/target/release/laele-captura-linux",
+          "to": "nativo/laele-captura-linux"
+        }
+      ],
       "target": "AppImage",
       "icon": "build/icon.png",
       "category": "AudioVideo",

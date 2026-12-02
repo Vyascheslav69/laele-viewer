@@ -192,10 +192,7 @@ async function loadSources() {
         selectedId = s.id;
         sourcesEl.querySelectorAll('.source').forEach((el) => el.setAttribute('aria-checked', el === b));
         // Ao vivo: troca a captura sem derrubar a conexão.
-        liveChange(async () => {
-          await openSource();
-          await goLive();
-        });
+        liveChange(() => applyVideo(true));
       };
       return b;
     })
@@ -221,7 +218,7 @@ for (const id of ['res', 'fps']) {
     b.onclick = () => {
       localStorage.setItem(id, b.dataset.value);
       renderQuality();
-      liveChange(goLive);
+      liveChange(() => applyVideo(false));
     };
   });
 }
@@ -271,17 +268,22 @@ function setState(state, text) {
 let skipUntilKey = false;
 let forceKey = false;
 
-function sendChunk(kind, chunk) {
-  if (ws?.readyState !== WebSocket.OPEN) return;
+function canSend(kind) {
+  if (ws?.readyState !== WebSocket.OPEN) return false;
   if (kind !== AUDIO) {
     // Upload engasgado: descarta vídeo (sem acumular atraso) e pede um quadro-chave para recomeçar limpo.
     if (ws.bufferedAmount > 1_500_000) {
       skipUntilKey = forceKey = true;
-      return;
+      return false;
     }
-    if (kind === VIDEO_DELTA && skipUntilKey) return;
+    if (kind === VIDEO_DELTA && skipUntilKey) return false;
     if (kind === VIDEO_KEY) skipUntilKey = false;
   }
+  return true;
+}
+
+function sendChunk(kind, chunk) {
+  if (!canSend(kind)) return;
   const msg = new Uint8Array(9 + chunk.byteLength);
   msg[0] = kind;
   new DataView(msg.buffer).setFloat64(1, chunk.timestamp, true);
@@ -428,7 +430,7 @@ async function goLive() {
   const videoConfig = await pickVideoConfig(width, height, res, wantedFps);
   if (!ws) return;
   const fps = videoConfig.framerate;
-  log('info', `transmitindo: tela ${cw}x${ch} -> ${width}x${height} ${fps} fps, ${videoConfig.codec}, ${videoConfig.bitrate / 1e6} Mbps`);
+  log('info', `vídeo pelo WebCodecs: tela ${cw}x${ch} -> ${width}x${height} ${fps} fps, ${videoConfig.codec}, ${videoConfig.bitrate / 1e6} Mbps`);
 
   clearInterval(pump);
   // close() descarta o que o codificador antigo ainda tinha na fila (quadros do tamanho velho).
@@ -475,11 +477,112 @@ async function goLive() {
     if (lastFrame && performance.now() >= due + interval / 2) encodeLast();
   }, interval);
 
+  showLive(height, fps, wantedFps);
+}
+
+function showLive(height, fps, wantedFps) {
   const parts = [`Ao vivo em ${height}p ${fps} fps.`];
   if (fps < wantedFps) parts.push('Este PC não aguenta 60 fps, então ficou em 30.');
   if (!audioInfo.hasAudio) parts.push('Sem som: no Mac vai só o vídeo.');
   if (avoidH264) parts.push('Em VP8: alguém não consegue ver o formato normal.');
   setState('live', parts.join(' '));
+}
+
+/* ---------- vídeo pelo ajudante nativo (laele-captura; contrato: docs/modulo-nativo.md) ---------- */
+
+// Captura e H.264 fora do Chromium (bem menos CPU). Qualquer falha volta ao WebCodecs (openSource + goLive) sem
+// derrubar quem assiste: config nova e quadro-chave. A volta vale até o fim desta transmissão.
+let native = null; // { port, started, offset, timer, pending }
+
+// Abre o ajudante; null quando não há (sem binário, LAELE_SEM_NATIVO=1).
+function openNative() {
+  return new Promise((resolve) => {
+    const onPort = (e) => {
+      if (e.source !== window || e.data !== 'laele-nativo') return;
+      removeEventListener('message', onPort);
+      const port = e.ports[0];
+      const n = { port, started: false, offset: 0, timer: null, pending: null };
+      port.onmessage = ({ data }) => native === n && onNative(data);
+      resolve(n);
+    };
+    addEventListener('message', onPort);
+    window.capture.nativeOpen().catch((e) => ipcError(e)).then((reason) => {
+      if (!reason) return; // a porta chega pela mensagem
+      removeEventListener('message', onPort);
+      log('info', `ajudante nativo indisponível: ${reason}`);
+      resolve(null);
+    });
+  });
+}
+
+function onNative(data) {
+  if (data instanceof Uint8Array) {
+    // Pacote no formato do relay; o timestamp (µs desde o iniciar) vai para a base de tempo do som.
+    const view = new DataView(data.buffer, data.byteOffset);
+    view.setFloat64(1, view.getFloat64(1, true) + native.offset, true);
+    if (canSend(data[0])) ws.send(data);
+    if (forceKey) {
+      forceKey = false;
+      native.port.postMessage({ cmd: 'chave' });
+    }
+    return;
+  }
+  const { evento } = data;
+  if (evento === 'config') {
+    clearTimeout(native.timer);
+    ws?.send(JSON.stringify({ type: 'config', video: { codec: data.codec }, audio: audioConfig }));
+    log('info', `vídeo pelo ajudante nativo: ${data.largura}x${data.altura} ${data.fps} fps, ${data.codec}`);
+    showLive(data.altura, data.fps, quality().fps);
+    native.pending?.(true);
+    native.pending = null;
+  }
+  if (evento === 'indisponivel') dropNativeLive(`ajudante indisponível (${data.motivo})`);
+  if (evento === 'saiu') dropNativeLive(`o ajudante ${data.motivo}`);
+  if (evento === 'erro' && data.fatal) dropNativeLive(`erro no ajudante (${data.mensagem})`);
+}
+
+// Fecha o ajudante. Quem esperava a config dele (applyVideo) segue no WebCodecs; devolve true se ninguém esperava.
+function dropNative(reason) {
+  const n = native;
+  if (!n) return false;
+  native = null;
+  clearTimeout(n.timer);
+  n.port.postMessage({ cmd: 'parar' });
+  n.port.close();
+  log('info', `ajudante nativo fechado: ${reason}`);
+  if (n.pending) return n.pending(false), false;
+  return true;
+}
+
+// Falha no meio da transmissão: troca para o WebCodecs ao vivo.
+const dropNativeLive = (reason) => dropNative(reason) && ws && liveChange(() => applyVideo(true));
+
+// iniciar/trocar com a fonte e a qualidade atuais; true quando chegou a config.
+async function nativeApply() {
+  await window.capture.selectSource(selectedId); // restaura janela minimizada
+  const n = native;
+  if (!n) return false;
+  const { res, fps } = quality();
+  const cmd = n.started ? 'trocar' : 'iniciar';
+  if (!n.started) n.offset = (performance.now() - startedAt) * 1000;
+  n.started = true;
+  n.port.postMessage({ cmd, fonte: { id: selectedId }, res: Number(res), fps, bitrate: BITRATE[res] * (fps === 60 ? 1.5 : 1) });
+  // O som segue no relógio de goLive enquanto ele não roda.
+  clearInterval(pump);
+  pump = setInterval(() => audioEncoder && pumpAudio(startedAt), 1000 / 30);
+  return new Promise((resolve) => {
+    n.pending = resolve;
+    n.timer = setTimeout(() => dropNative(`sem config do ajudante em 3 s depois de "${cmd}"`), 3000);
+  });
+}
+
+// Vídeo com a fonte e a qualidade atuais: pelo ajudante quando dá, senão pelo WebCodecs.
+async function applyVideo(sourceChanged) {
+  if (native && avoidH264) dropNative('pediram VP8 (evitar-h264)');
+  if (native && (await nativeApply())) return;
+  if (!ws) return;
+  if (sourceChanged || !captured) await openSource();
+  await goLive();
 }
 
 // Trocas ao vivo (tela, qualidade) uma de cada vez; se falhar, encerra com a mensagem de erro.
@@ -513,7 +616,7 @@ async function start() {
       if (msg.type === 'evitar-h264' && !avoidH264) {
         log('info', 'alguém não consegue ver H.264: trocando para VP8');
         avoidH264 = true;
-        liveChange(goLive);
+        liveChange(() => applyVideo(false));
       }
     };
     ws.onclose = (e) => {
@@ -523,7 +626,8 @@ async function start() {
       setState('error', 'A conexão com o servidor caiu. Tente de novo em instantes.');
     };
 
-    await openSource();
+    native = await openNative();
+    if (!native) await openSource();
     if (!ws) return;
     beep(true);
     await new Promise((r) => setTimeout(r, 300)); // o bipe termina antes de a captura de som começar
@@ -544,7 +648,7 @@ async function start() {
     audioQueue = [];
     audioTime = 0;
     startedAt = performance.now();
-    await goLive();
+    await applyVideo(false);
   } catch (err) {
     const msg = err.message;
     log('erro', 'falha ao iniciar a transmissão:', err.stack ?? msg);
@@ -591,6 +695,7 @@ function stop() {
   const sock = ws;
   ws = null;
   sock?.close();
+  dropNative('transmissão parou');
   window.capture.stopAudio();
   clearInterval(pump);
   encodeFresh = null;
