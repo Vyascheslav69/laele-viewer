@@ -11,3 +11,16 @@ path = "src/main.rs"
 [dependencies]
 laele-comum = { path = "../comum" }
 serde_json = { workspace = true }
+
+# Só no Mac: ScreenCaptureKit (captura), VideoToolbox (H.264 por hardware) e o resto que eles pedem.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2-foundation = "0.3"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-core-media = "0.3"
+objc2-core-video = "0.3"
+objc2-video-toolbox = "0.3"
+objc2-screen-capture-kit = "0.3"
