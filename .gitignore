@@ -10,3 +10,4 @@ server/avisos-pendentes.json
 *.key
 # endereço do servidor embutido no laele viewer (gravado pelo GitHub Actions a partir de LAELE_SERVIDOR)
 broadcaster/servidor.json
+broadcaster/medir/resultados.jsonl

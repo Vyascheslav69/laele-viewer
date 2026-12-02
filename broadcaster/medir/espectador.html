@@ -1,0 +1,107 @@
+<!doctype html>
+<!-- Espectador da medição: assiste como a atividade (WebSocket /ws/watch, VideoDecoder com optimizeForLatency) e,
+     em cada quadro decodificado, lê o relógio do padrão de teste. -->
+<meta charset="utf-8" />
+<script>
+  const { relay, warmup, seconds, fps } = Object.fromEntries(new URLSearchParams(location.search));
+  const CELLS = 34;
+  const strip = new OffscreenCanvas(CELLS, 1);
+  const sctx = strip.getContext('2d', { willReadFrequently: true });
+  const lat = [];
+  const frames = []; // [timestamp, desenhado, chegou, decodificado] (ms desde 1970) de cada quadro medido
+  const arrived = new Map(); // timestamp do quadro -> quando chegou
+  let decoded = 0;
+  let codes = new Set();
+  let gaps = 0;
+  let lastOut = 0;
+  let measuring = false;
+  let config = null;
+  let size = '';
+
+  // Atraso do quadro: relógio desenhado no padrão (ms, 32 bits) contra o relógio agora.
+  function readClock(frame) {
+    const band = frame.displayHeight * 0.06;
+    sctx.drawImage(frame, 0, band * 0.25, frame.displayWidth, band * 0.5, 0, 0, CELLS, 1);
+    const px = sctx.getImageData(0, 0, CELLS, 1).data;
+    const lum = (i) => px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2];
+    const mid = (lum(0) + lum(1)) / 2;
+    if (lum(0) - lum(1) < 200) return null; // faixa não achada (troca de quadro, imagem preta)
+    let v = 0;
+    for (let i = 2; i < CELLS; i++) v = v * 2 + (lum(i) > mid ? 1 : 0);
+    return v;
+  }
+
+  function onFrame(frame) {
+    size = `${frame.displayWidth}x${frame.displayHeight}`;
+    const now = Date.now();
+    const got = arrived.get(frame.timestamp);
+    arrived.delete(frame.timestamp);
+    const code = readClock(frame);
+    frame.close();
+    if (!measuring) return;
+    decoded++;
+    if (lastOut && now - lastOut > 2000 / Number(fps)) gaps++;
+    lastOut = now;
+    if (code === null) return;
+    codes.add(code);
+    const ms = (now % 2 ** 32) - code;
+    if (ms < 0 || ms >= 5000) return;
+    lat.push(ms);
+    if (got) frames.push([frame.timestamp, now - ms, got, now]);
+  }
+
+  async function findStream() {
+    for (;;) {
+      const list = await fetch(`${relay}/streams`).then((r) => r.json()).catch(() => null);
+      if (list?.streams?.[0]) return list.streams[0].id;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+
+  (async () => {
+    const id = await findStream();
+    const ws = new WebSocket(`${relay.replace(/^http/, 'ws')}/ws/watch/${id}`);
+    ws.binaryType = 'arraybuffer';
+    let video = null;
+    let needKey = true;
+    ws.onmessage = (e) => {
+      if (typeof e.data === 'string') {
+        const msg = JSON.parse(e.data);
+        if (msg.type !== 'config') return;
+        config = msg;
+        if (video?.state === 'configured') video.close();
+        video = new VideoDecoder({ output: onFrame, error: (err) => window.medir.erro(`decodificador: ${err.message}`) });
+        video.configure({ codec: msg.video.codec, optimizeForLatency: true });
+        needKey = true;
+        return;
+      }
+      const kind = new Uint8Array(e.data, 0, 1)[0];
+      if (kind === 2 || video?.state !== 'configured') return;
+      if (kind !== 0 && (needKey || video.decodeQueueSize > 3)) return (needKey = true);
+      needKey = false;
+      const timestamp = new DataView(e.data).getFloat64(1, true);
+      arrived.set(timestamp, Date.now());
+      if (arrived.size > 300) arrived.delete(arrived.keys().next().value);
+      video.decode(new EncodedVideoChunk({ type: kind === 0 ? 'key' : 'delta', timestamp, data: new Uint8Array(e.data, 9) }));
+    };
+    window.medir.pronto();
+    await new Promise((r) => setTimeout(r, Number(warmup) * 1000));
+    measuring = true;
+    const t0 = Date.now();
+    await new Promise((r) => setTimeout(r, Number(seconds) * 1000));
+    measuring = false;
+    const secs = (Date.now() - t0) / 1000;
+    lat.sort((a, b) => a - b);
+    const q = (p) => lat[Math.min(lat.length - 1, Math.floor(p * lat.length))] ?? null;
+    window.medir.fim({
+      codec: config?.video.codec,
+      tamanho: size,
+      quadrosDecodificados: decoded,
+      quadrosPorSegundo: +(decoded / secs).toFixed(1),
+      quadrosDistintos: codes.size,
+      engasgos: gaps,
+      atrasoMs: { p50: q(0.5), p95: q(0.95), max: lat.at(-1) ?? null, amostras: lat.length },
+      frames,
+    });
+  })();
+</script>
