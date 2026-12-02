@@ -300,3 +300,43 @@ Rust à parte que captura com WGC e codifica com Media Foundation, medido com a 
 confirmar o ganho de CPU antes de integrar. Se o teste der menos de ~3 pontos de CPU de ganho, não vale o risco e o
 Electron com os ajustes da seção 9 fica como está. B fica de fora enquanto o requisito da alternativa automática valer
 no Mac e no Linux; C não se paga.
+
+## 11. Resultado do teste em Rust (dezembro de 2026)
+
+**O quê:** `spike/captura-windows`, um executável Rust à parte (não entra no app): captura com WGC
+(`Windows.Graphics.Capture`) ou com a duplicação de tela do DXGI, converte BGRA → NV12 na GPU (processador de vídeo
+do D3D11) e codifica no codificador de hardware pelo Media Foundation (aqui "NVIDIA H.264 Encoder MFT"), com o mesmo
+ritmo do `renderer.js` e o protocolo atual. Só vídeo. Medido com `npx electron medir --publicador
+../spike/captura-windows/target/release/captura-windows.exe` (compila com `cargo build --release`; a cadeia GNU do
+Rust basta).
+
+**Como foi medido:** Electron (código atual) e Rust intercalados na mesma sessão, 2 rodadas de 30 s de cada, mesma
+máquina da seção 9. A CPU agora vem do tempo de processador acumulado (o contador antigo era inteiro por processo e
+arredondava; os números de CPU da seção 9 são do método antigo, mais altos). A tela da máquina mudou entre as duas
+medições (a placa informa 300 Hz e há um monitor virtual a 60 Hz): o atraso do Electron foi de 26 para 52 ms sem
+mudar o código, então só vale comparar linhas da mesma tabela.
+
+| Pedido | Versão | CPU | GPU | Memória | Atraso p50 / p95 | Quadros novos/s | Perdidos em 30 s |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1080p30 | Electron | 4,6% | 6% | 265 MB | 52 / 56 ms | 29,1 | 27 |
+| 1080p30 | Rust | 0,2% | 6% | 29 MB | 38 / 40 ms | 30,0 | 0 |
+| 1080p60 | Electron | 6,2% | 11% | 284 MB | 52 / 56 ms | 56,6 | 102 |
+| 1080p60 | Rust | 0,2% | 12% | 29 MB | 39 / 40 ms | 59,9 | 2 |
+
+O laele viewer aberto e parado (sem transmitir, sem foco) usa ~0% de CPU e 210 MB.
+
+**Onde vai o tempo no Rust:** o quadro chega da captura ~35 ms depois de desenhado (WGC de janela, WGC de tela e
+duplicação de tela dão o mesmo), o codificador leva 2,5 ms e rede + decodificar ~3 ms. O que sobra é o caminho do
+próprio Windows (o padrão desenha, a página apresenta, o DWM compõe), que nenhuma captura evita.
+
+**Conclusão:** o critério do teste (pelo menos ~3 pontos de CPU a menos) passou: a transmissão sai de 4,6–6,2% para
+0,2% (mais o som, ~1 ponto, que continuaria no Electron), com menos atraso (−13 ms) e quase nenhum quadro perdido.
+Estimativa da opção A no Windows: CPU ~1–1,5% no total, memória ~240 MB (o Electron parado + o módulo).
+
+**Cuidados aprendidos:**
+- A duplicação de tela do DXGI segura a trava do device enquanto espera o próximo quadro: precisa de um device próprio
+  e texturas compartilhadas (keyed mutex), senão trava o codificador.
+- O NVENC pelo Media Foundation manda SPS/PPS no quadro-chave; o teste completa assim mesmo os que vierem sem.
+- Falta no teste e precisa no módulo de verdade: relógio que repete o último quadro com a tela parada, troca de
+  tela/qualidade ao vivo, janela que muda de tamanho, som, queda para o WebCodecs se o nativo falhar, e testar em placas
+  AMD e Intel (AMF e QSV pelo mesmo Media Foundation).
