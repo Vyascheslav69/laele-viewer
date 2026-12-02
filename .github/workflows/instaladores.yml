@@ -60,10 +60,14 @@ jobs:
           node -e 'require("fs").writeFileSync("servidor.json", JSON.stringify({ servidor: process.env.LAELE_SERVIDOR }))'
       # Ajudante nativo laele-captura (docs/modulo-nativo.md). Se não compilar, o instalador sai sem ele e o app usa o
       # WebCodecs: os passos não derrubam o job e o package.json só copia o binário que existir.
-      - uses: dtolnay/rust-toolchain@stable
+      # rustup já vem nos runners: sem action de terceiros num job que pode escrever na Release.
+      - name: Instala o Rust
         continue-on-error: true
-        with:
-          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          if [ "$RUNNER_OS" = macOS ]; then rustup target add aarch64-apple-darwin x86_64-apple-darwin; fi
       - name: Bibliotecas do ajudante (Linux)
         if: runner.os == 'Linux'
         continue-on-error: true
