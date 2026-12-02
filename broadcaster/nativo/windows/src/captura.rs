@@ -252,6 +252,7 @@ impl Captura {
         let sessao = pool.CreateCaptureSession(&item)?;
         let _ = sessao.SetIsBorderRequired(false);
         let _ = sessao.SetIsCursorCaptureEnabled(true);
+        // Até 120 quadros/s da captura: limitar ao fps somaria até um intervalo de espera ao atraso (medido no spike).
         let _ = sessao.SetMinUpdateInterval(TimeSpan { Duration: 10_000_000 / 120 });
         let txq = tx.clone();
         pool.FrameArrived(&TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(move |_, _| {
@@ -568,19 +569,18 @@ impl Transmissao {
     unsafe fn trocar(&mut self, o: Opcoes) -> Result<(), Erro> {
         self.ger += 1;
         // Sempre abre a captura de novo: o item novo manda logo um quadro, mesmo com a tela parada.
-        let cap = match Captura::abrir(&self.gpu, &o.fonte, self.ger, &self.tx) {
-            Ok(c) => self.captura.insert(c),
+        match Captura::abrir(&self.gpu, &o.fonte, self.ger, &self.tx) {
+            Ok(c) => self.captura = Some(c),
             Err(e) => {
                 comum::erro(&format!("não deu para capturar {}: {e}", o.fonte.id), false);
                 return Ok(());
             }
         };
-        let entrada = (cap.tamanho.Width as u32, cap.tamanho.Height as u32);
+        let tamanho = self.captura.as_ref().unwrap().tamanho;
+        let entrada = (tamanho.Width as u32, tamanho.Height as u32);
         let saida = caber(entrada.0, entrada.1, o.res);
         self.cod = None; // desliga o antigo antes de abrir outro (alguns codificadores só abrem uma sessão por vez)
         let cod = Codificador::novo(&self.gpu, saida, o.fps, o.bitrate, self.ger, &self.tx)?;
-        // Captura a até 2x o fps (o Ritmo aceita quadro meio intervalo adiantado); mais que isso é trabalho jogado fora.
-        let _ = cap.sessao.SetMinUpdateInterval(TimeSpan { Duration: 10_000_000 / (2 * cod.fps as i64) });
         self.conversor = None;
         eprintln!("transmitindo: {} {}x{} -> {}x{} {} fps, {}, {} Mbps", o.fonte.id, entrada.0, entrada.1, saida.0, saida.1, cod.fps, cod.perfil, o.bitrate as f64 / 1e6);
         comum::config(cod.perfil, saida.0, saida.1, cod.fps);
