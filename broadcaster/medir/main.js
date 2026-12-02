@@ -2,6 +2,8 @@
 // Uso (na pasta broadcaster):  npx electron medir --res 1080 --fps 60 --segundos 30 --rotulo antes
 //   --mudo  padrão sem som (a captura de som não recebe nada; separa o custo do som)
 //   --app <executável>  mede um laele viewer instalado em vez do código desta pasta.
+//   --publicador <executável>  mede outro programa que transmite sozinho (ex.: spike/captura-windows); ele recebe
+//     --servidor <ws://.../ws/publish> --janela "laele medir" --res --fps. Sem DevTools: as etapas ficam sem "até enviar".
 // Sobe um relay local de teste (porta 8790, sem bot), abre o padrão de teste em tela cheia na tela principal, abre o
 // laele viewer com dados num diretório temporário (não mexe na conta vinculada de verdade), escolhe o padrão,
 // a qualidade e clica em Transmitir pelo DevTools (o app não muda nada para ser medido) e assiste como a atividade.
@@ -22,6 +24,7 @@ const SECONDS = Number(arg('segundos', 30));
 const WARMUP = Number(arg('aquecimento', 8));
 const LABEL = arg('rotulo', '');
 const APP = arg('app', null);
+const PUBLISHER = arg('publicador', null);
 const PORT = 8790;
 const CDP = 9333;
 const RELAY = `http://127.0.0.1:${PORT}`;
@@ -164,17 +167,27 @@ app.whenReady().then(async () => {
     await sleep(1500); // relay e padrão de pé
 
     const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'laele-medir-'));
-    const exe = APP ?? process.execPath;
-    const broadcaster = spawn(exe, [...(APP ? [] : [BROADCASTER]), `--remote-debugging-port=${CDP}`, `--user-data-dir=${userData}`], {
+    const exe = PUBLISHER ?? APP ?? process.execPath;
+    const args = PUBLISHER
+      ? ['--servidor', `${RELAY.replace('http', 'ws')}/ws/publish`, '--janela', 'laele medir', '--res', RES, '--fps', FPS]
+      : [...(APP ? [] : [BROADCASTER]), `--remote-debugging-port=${CDP}`, `--user-data-dir=${userData}`];
+    const broadcaster = spawn(exe, args, {
       env: { ...process.env, LAELE_SERVIDOR: RELAY },
-      stdio: 'ignore',
+      stdio: PUBLISHER ? ['ignore', 'ignore', 'inherit'] : 'ignore',
     });
     children.push(broadcaster);
 
-    const status = await cdpEval(DRIVE(RES, FPS));
+    let status = 'publicador externo';
+    for (let i = 0; PUBLISHER && i < 100; i++) {
+      const { streams } = await fetch(`${RELAY}/streams`).then((r) => r.json());
+      if (streams.length) break;
+      if (i === 99 || broadcaster.exitCode !== null) throw new Error('o publicador não começou a transmitir');
+      await sleep(200);
+    }
+    if (!PUBLISHER) status = await cdpEval(DRIVE(RES, FPS));
     console.log(`laele viewer: ${status}`);
     // Hora em que o app manda cada quadro de vídeo (só observa: embrulha o WebSocket.send da página).
-    await cdpEval(`(() => {
+    if (!PUBLISHER) await cdpEval(`(() => {
       window.__enviado = new Map();
       const send = WebSocket.prototype.send;
       WebSocket.prototype.send = function (d) {
@@ -187,7 +200,8 @@ app.whenReady().then(async () => {
     await sleep(WARMUP * 1000 + 1500);
     const samples = await (process.platform === 'win32' ? sampleWindows(broadcaster.pid, SECONDS) : sampleUnix(broadcaster.pid, SECONDS));
     const { frames, ...seen } = await result;
-    const sent = new Map(await cdpEval('[...window.__enviado]'));
+    // Publicador externo: o timestamp é a hora (µs desde 1970) em que o quadro chegou da captura.
+    const sent = new Map(PUBLISHER ? frames.map(([ts]) => [ts, ts / 1000]) : await cdpEval('[...window.__enviado]'));
     const med = (a) => (a.sort((x, y) => x - y), a.length ? a[Math.floor(a.length / 2)] : null);
     const both = frames.filter(([ts]) => sent.has(ts));
     seen.etapasMs = {
