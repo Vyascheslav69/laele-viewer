@@ -147,7 +147,7 @@ setInterval(() => !app.hidden && document.hasFocus() && refreshMe(), 5000);
 /* ---------- fontes ---------- */
 
 let loadingSources = false;
-const sourceLabel = (s) => (s.minimized ? `${s.name} (minimizada)` : s.name);
+const sourceLabel = (s) => (s.minimized ? `${s.name} (minimizada)` : s.escolher ? `${s.name} (clique para trocar)` : s.name);
 const setThumb = (img, thumb) => (thumb ? (img.src = thumb) : img.removeAttribute('src'));
 
 async function loadSources() {
@@ -187,8 +187,16 @@ async function loadSources() {
       const label = document.createElement('span');
       label.textContent = sourceLabel(s);
       b.append(img, label);
-      b.onclick = () => {
-        if (s.id === selectedId) return;
+      b.onclick = async () => {
+        if (s.id === selectedId) {
+          if (!s.escolher) return;
+          // Wayland: abre o seletor do sistema de novo; a fonte nova volta como o único item da lista.
+          await window.capture.pickAgain();
+          while (loadingSources) await new Promise((r) => setTimeout(r, 50));
+          await loadSources();
+          if (selectedId !== s.id) liveChange(() => applyVideo(true));
+          return;
+        }
         selectedId = s.id;
         sourcesEl.querySelectorAll('.source').forEach((el) => el.setAttribute('aria-checked', el === b));
         // Ao vivo: troca a captura sem derrubar a conexão.

@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('capture', {
   listSources: () => ipcRenderer.invoke('list-sources'),
+  pickAgain: () => ipcRenderer.invoke('pick-again'),
   selectSource: (id) => ipcRenderer.invoke('select-source', id),
   server: () => ipcRenderer.invoke('server'),
   serverInfo: () => ipcRenderer.invoke('server-info'),

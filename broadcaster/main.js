@@ -195,10 +195,14 @@ async function listSourcesWindows() {
 }
 
 // Mac/Linux: sem o PowerShell, o getSources roda de novo só quando a janela ganha foco.
+// No Wayland cada getSources abre o seletor do sistema (portal), e fechá-lo devolve o foco à janela: pedir de novo no
+// foco abria o seletor sem parar. Lá a lista é só a fonte escolhida, e só se pede outra quando a pessoa clica nela.
+const wayland = process.platform === 'linux' && (process.env.XDG_SESSION_TYPE === 'wayland' || !!process.env.WAYLAND_DISPLAY);
 async function listSourcesOther() {
-  if (!otherList) otherList = (await fetchSources()).map((s) => ({ id: s.id, name: s.name }));
+  if (!otherList) otherList = (await fetchSources()).map((s) => ({ id: s.id, name: s.name, escolher: wayland }));
   return otherList;
 }
+ipcMain.handle('pick-again', () => (otherList = null));
 
 ipcMain.handle('list-sources', async () => {
   let list;
@@ -552,7 +556,7 @@ app.whenReady().then(() => {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, spellcheck: false },
   });
   win.loadFile('index.html');
-  win.on('focus', () => (otherList = null));
+  win.on('focus', () => !wayland && (otherList = null));
   createTray();
   win.on('close', (e) => {
     if (quitting) return;
