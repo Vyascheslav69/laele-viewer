@@ -4,10 +4,10 @@
                                                             ^ túnel Cloudflare (único endereço público)
 ```
 
-- `broadcaster/` — o **laele viewer**: app desktop para transmitir. Na primeira vez só pede para entrar com a conta do Discord (o endereço do servidor vem embutido no app) e guarda o vínculo para as próximas vezes. Você escolhe a tela ou janela e a qualidade (1080p/720p/480p, 30/60 fps), e transmite com o som do PC, **menos o som do Discord** (evita eco). Dá para trocar a tela/janela e a qualidade durante a transmissão, sem desligar.
+- `broadcaster/` — o **laele viewer**: app desktop para transmitir. Na primeira vez pede o endereço e a senha do servidor e a conta do Discord, e guarda tudo para as próximas vezes. Você escolhe a tela ou janela e a qualidade (1080p/720p/480p, 30/60 fps), e transmite com o som do PC, **menos o som do Discord** (evita eco). Dá para trocar a tela/janela e a qualidade durante a transmissão, sem desligar.
 - `server/` — o **relay** e o **bot**: recebe o vídeo já codificado de cada laele viewer e repassa para quem está assistindo. Confere a conta do Discord, não deixa dois nomes iguais (nem a mesma conta transmitir duas vezes) e avisa no Discord quando alguém começa a transmitir.
 - `activity/` — a página que roda dentro do Discord. Mostra quem está transmitindo, troca de tela, mostra duas lado a lado, tem volume por tela e tela cheia (botão ou duplo clique).
-- `SENHA-TRANSMISSOR.txt` — a senha para transmitir (linha 2), **só para o relay de teste, sem bot do Discord**. Com o login do Discord ligado ela não é usada. **Não vai para o GitHub.**
+- `SENHA-TRANSMISSOR.txt` — a senha para transmitir (linha 2). Com o login do Discord ligado ela é opcional: se existir, vale junto com a conta do Discord. **Não vai para o GitHub.**
 
 **Conta do Discord**: quem transmite entra com a conta do Discord. O nome na atividade é o apelido da pessoa no servidor, e o bot avisa na call em que ela está quando a transmissão começa. Ninguém consegue transmitir com o nome de outra pessoa.
 
@@ -30,10 +30,10 @@
    - **Windows**: abra o `.exe`, escolha a pasta de instalação (ou deixe a sugerida) e clique em **Instalar**. Ao terminar, o app abre sozinho. Ele cria um atalho na área de trabalho. Se aparecer "O Windows protegeu o computador" (o app não tem assinatura digital paga), clique em **Mais informações → Executar assim mesmo**.
    - **Mac**: abra o `.dmg` e arraste o app para Aplicativos. Na primeira vez, clique com o botão direito no app → **Abrir** (o app não tem assinatura da Apple). Depois libere em Ajustes do Sistema → Privacidade e Segurança → **Gravação de Tela** e abra o app de novo.
    - **Linux**: `chmod +x laele-viewer-*.AppImage` e abra. Se não abrir, instale `libfuse2`. No Wayland, quem escolhe a tela é o seletor do sistema. Sem codificador H.264, o app usa VP8, que pesa mais no processador em 1080p60.
-3. Na primeira vez, com o Discord aberto no PC (o app, não o site, e não como administrador), clique em **Entrar com o Discord** e em **Autorizar** na janela que o Discord mostra. Não precisa digitar endereço nem senha. Seu nome passa a ser o seu apelido no servidor do bot. Qualquer pessoa que esteja num servidor com o bot pode transmitir.
+3. Na primeira vez, com o Discord aberto no PC (o app, não o site, e não como administrador), coloque o endereço e a senha que o dono do servidor passou, clique em **Entrar com o Discord** e em **Autorizar** na janela que o Discord mostra. Fica tudo salvo: nas próximas vezes o app abre direto. Seu nome passa a ser o seu apelido no servidor do bot.
 4. Entre numa call do servidor, escolha a tela ou janela e a qualidade e clique em **Transmitir** (um bipe avisa quando liga e quando desliga). O bot manda o link da atividade no chat da call em que você está. Dá para trocar tela e qualidade com a transmissão no ar. No canto superior direito aparece a call atual; clique ali para escolher "Não avisar no Discord".
 
-Para trocar de conta, use **Desvincular conta** e entre de novo.
+Para trocar de servidor ou senha, use **Alterar servidor ou senha**. Para trocar de conta, use **Desvincular conta** e entre de novo.
 
 **Atualizar**: o ícone ⓘ ao lado do nome, na barra do app, mostra a versão instalada e procura uma mais nova nas Releases (um ponto aceso no ícone avisa que tem). No Windows, **Atualizar** baixa a versão nova e mostra só uma janelinha "Atualizando o laele viewer…" (sem a tela do instalador), na mesma pasta; no fim o app abre de novo sozinho. No Mac e no Linux, o download abre no navegador.
 
@@ -54,13 +54,9 @@ Ao enviar uma tag de versão, o GitHub Actions gera os instaladores dos três si
 ```powershell
 git tag v1.2.0; git push origin v1.2.0
 ```
-**Endereço do servidor**: fica fixo no app, sem aparecer no repositório. Em **Settings → Secrets and variables → Actions** do GitHub, crie a variável (ou secret) `LAELE_SERVIDOR` com o endereço público do servidor (ex.: `https://live.seudominio.com:8443`). O workflow grava esse valor em `broadcaster/servidor.json` (fora do git) antes de gerar os instaladores. Sem ela, o app procura o relay em `http://localhost:8787`.
+**Endereço do servidor**: não vai no instalador nem no repositório. Cada pessoa digita no app o endereço que o dono do servidor passar, e ele fica salvo no PC dela.
 
-Para gerar só o do seu sistema: `cd broadcaster; npm i; npm run dist` (sai em `broadcaster/dist/`; para embutir o endereço, crie antes `broadcaster/servidor.json` com `{ "servidor": "https://…" }`). Para rodar sem instalar: `npm start`, que usa o relay local (`http://localhost:8787`). Para testar contra outro relay sem recompilar, abra o app com a variável de ambiente `LAELE_SERVIDOR`:
-
-```powershell
-$env:LAELE_SERVIDOR = "https://live.seudominio.com"; npm start
-```
+Para gerar só o do seu sistema: `cd broadcaster; npm i; npm run dist` (sai em `broadcaster/dist/`). Para rodar sem instalar: `npm start`.
 
 ## Servidor (um PC fica ligado para todos)
 
@@ -83,7 +79,7 @@ $env:LAELE_SERVIDOR = "https://live.seudominio.com"; npm start
    ```
    Reinicie o `npm start` da atividade depois de criar o arquivo.
 3. **Activities → Settings**: ative **Enable Activities** e, em **Supported Platforms**, marque **Web**, **iOS** e **Android** além de Desktop (sem isso a atividade não aparece no celular).
-4. **Activities → URL Mappings**: em `/` (Root Mapping), coloque o host do túnel **sem** `https://`, ex.: `abc-def.trycloudflare.com`.
+4. **Activities → URL Mappings**: em `/` (Root Mapping), coloque o endereço público do servidor **sem** `https://`.
 5. **App Testers**: adicione seus amigos pelo nome de usuário. Eles precisam aceitar o convite (chega por e-mail ou DM). Enquanto o app não é verificado, só você e os testers conseguem abrir a atividade: é isso que a mantém privada.
 6. **Installation**: em *Installation Contexts* deixe **Guild Install**, copie o *Install Link*, abra-o e adicione o app ao seu servidor.
 
@@ -94,9 +90,9 @@ O bot manda no chat da call em que a pessoa está algo como "🔴 **Ethan** come
 1. No portal, em **Bot**, clique em **Reset Token** e copie o token. **Não mande para ninguém**: quem tem o token controla o bot.
 2. Copie `server/.env.example` para `server/.env` e cole o token depois de `DISCORD_BOT_TOKEN=`.
 3. Adicione o bot a cada servidor onde ele vai avisar, abrindo este link (permissões: ver canais, mandar mensagens, inserir links, criar convite):
-   https://discord.com/oauth2/authorize?client_id=1575533587091034112&scope=bot&permissions=19457
+   `https://discord.com/oauth2/authorize?client_id=SEU_CLIENT_ID&scope=bot&permissions=19457` (troque `SEU_CLIENT_ID` pelo *Application ID* do portal)
 4. **Login com o Discord** (nome e call de quem transmite): no portal, em **OAuth2**, clique em **Reset Secret** e copie o *Client Secret* para `server/.env`, numa linha `DISCORD_CLIENT_SECRET=`. **Não mande para ninguém.** Na mesma página, em **Redirects**, adicione os endereços de volta do login e salve:
-   - `https://live.seudominio.com/auth/callback` (o endereço público do servidor);
+   - o endereço público do servidor seguido de `/auth/callback`;
    - `http://localhost:5173/auth/callback` (para quem transmite do próprio PC do servidor).
 5. Reinicie o relay (`cd server; npm start`). O terminal deve mostrar "Bot conectado como …".
 
@@ -113,7 +109,7 @@ cd activity; npm start
 ```powershell
 cloudflared tunnel --url http://localhost:5173
 ```
-O cloudflared mostra um endereço tipo `https://abc-def.trycloudflare.com`. **Ele muda toda vez que o túnel reinicia.** Quando isso acontecer, atualize o URL Mapping no portal e a variável `LAELE_SERVIDOR` do Actions (e gere os instaladores de novo): por isso vale usar um endereço fixo.
+O cloudflared mostra o endereço público. **Ele muda toda vez que o túnel reinicia.** Quando isso acontecer, atualize o URL Mapping no portal e passe o endereço novo para quem transmite: por isso vale usar um endereço fixo.
 
 Para conferir o relay: `cd server; npm test`.
 
@@ -131,33 +127,33 @@ No Pterodactyl:
    - `DISCORD_BOT_TOKEN` e `DISCORD_CLIENT_SECRET` em `server/.env`
    - `VITE_DISCORD_CLIENT_ID` em `server/.env` ou `activity/.env`
    - `CLOUDFLARE_TUNNEL_TOKEN` (opcional, veja abaixo) em `server/.env`
-5. Ligue o servidor. O console mostra `Endereço público: https://….trycloudflare.com`. Coloque esse host no URL Mapping do portal e em `LAELE_SERVIDOR` (Actions).
+5. Ligue o servidor. O console mostra o endereço público. Coloque esse host no URL Mapping do portal e passe o endereço para quem transmite.
 
 **Sem Cloudflare (recomendado num servidor próprio):** a Cloudflare pode bloquear o domínio por passar vídeo ao vivo pelo plano grátis. Num servidor com IP próprio, deixe o nginx do servidor na frente:
 
 1. Aponte um subdomínio (registro A) para o IP do servidor. Se o DNS estiver na Cloudflare, deixe a nuvem **cinza** (só DNS).
 2. No Pterodactyl, crie a alocação no IP `127.0.0.1` (a porta não fica aberta na internet, só o nginx acessa) e coloque `TUNEL=nao` nas variáveis ou em `server/.env`. O nginx chega ao servidor pela rede do Docker: coloque também `PROXY_CONFIAVEL` com o IP do Docker no host (geralmente `172.18.0.1`; `ip addr show pterodactyl0` mostra). Sem isso o relay não confia no IP que o nginx informa e todo mundo parece vir do mesmo IP.
-3. Copie [docs/nginx.conf](docs/nginx.conf) para o servidor, troque o domínio e a porta e rode `certbot --nginx -d live.seudominio.com`.
-4. No portal do Discord: URL Mapping `/` = `live.seudominio.com` e redirect `https://live.seudominio.com/auth/callback`. Em `LAELE_SERVIDOR` (Actions): `https://live.seudominio.com`.
+3. Copie [docs/nginx.conf](docs/nginx.conf) para o servidor, troque o domínio e a porta e rode `certbot --nginx -d <seu subdomínio>`.
+4. No portal do Discord: URL Mapping `/` = o subdomínio e redirect = `https://` + o subdomínio + `/auth/callback`. Quem transmite coloca `https://` + o subdomínio no app.
 
 O relay manda uma cópia do vídeo para cada pessoa que assiste: 5 pessoas numa live de ~4 Mbps pedem ~20 Mbps de upload do servidor.
 
 **Só com o painel (sem acesso à máquina):** não dá para pôr nginx na frente, então o próprio relay fala HTTPS na porta da alocação. O Discord aceita porta no URL Mapping.
 
-1. No painel, anote o IP e a porta da alocação (ex.: `45.10.20.30:25570`) e aponte o registro A do subdomínio para esse IP.
+1. No painel, anote o IP público (ou o nome do node) e a porta da alocação e aponte o subdomínio para ele (registro A para IP, CNAME para nome).
 2. Tire o certificado no seu PC com o acme.sh por registro TXT (`renovar-certificado.bat` faz a renovação) e envie `fullchain.cer` e a chave (`….key`) para a pasta `server/` pelo gerenciador de arquivos do painel.
-3. Variáveis (painel ou `server/.env`): `TUNEL=nao`, `TLS_CERT=fullchain.cer`, `TLS_KEY=live.seudominio.com.key` (caminhos a partir de `server/`).
-4. No portal do Discord: URL Mapping `/` = `live.seudominio.com:25570` e redirect `https://live.seudominio.com:25570/auth/callback`. Em `LAELE_SERVIDOR` (Actions), o mesmo endereço com `https://`.
+3. Variáveis (painel ou `server/.env`): `TUNEL=nao`, `TLS_CERT=fullchain.cer`, `TLS_KEY=<seu subdomínio>.key` (caminhos a partir de `server/`).
+4. No portal do Discord: URL Mapping `/` = subdomínio`:`porta e redirect = `https://` + subdomínio`:`porta + `/auth/callback`. Quem transmite coloca o mesmo endereço com `https://` no app.
 
 O certificado vale 90 dias: renove no PC, reenvie os dois arquivos e reinicie o servidor. Confira se a hospedagem permite streaming de vídeo (uma cópia por pessoa assistindo).
 
 Sem `CLOUDFLARE_TUNNEL_TOKEN` (e sem `TUNEL=nao`), o endereço muda a cada reinício. Para um **endereço fixo** pela Cloudflare:
 
-1. Pegue um domínio. Um grátis serve: o [DigitalPlat FreeDomain](https://dash.domain.digitalplat.org) dá nomes como `seunome.dpdns.org`. Um domínio pago `.xyz` custa poucos reais por ano.
+1. Pegue um domínio. Um grátis serve: o [DigitalPlat FreeDomain](https://dash.domain.digitalplat.org) Um domínio pago `.xyz` custa poucos reais por ano.
 2. Adicione o domínio na Cloudflare (plano grátis) e troque os nameservers dele para os que a Cloudflare indicar.
 3. Na Cloudflare, vá em **Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared** e copie o token que aparece no comando.
-4. Em **Public Hostname** do túnel, crie `live.seunome.dpdns.org` → `HTTP` → `localhost:<porta do servidor>`.
-5. Coloque o token em `CLOUDFLARE_TUNNEL_TOKEN`, reinicie o servidor e use `live.seunome.dpdns.org` no URL Mapping e em `LAELE_SERVIDOR`. Ele não muda mais.
+4. Em **Public Hostname** do túnel, crie um subdomínio → `HTTP` → `localhost:<porta do servidor>`.
+5. Coloque o token em `CLOUDFLARE_TUNNEL_TOKEN`, reinicie o servidor e use esse subdomínio no URL Mapping e no app. Ele não muda mais.
 
 ## Assistir
 
@@ -173,14 +169,14 @@ Teste sem Discord: rode um relay sem `DISCORD_BOT_TOKEN` (relay de teste); aí t
 
 ## Levar o servidor para outro computador
 
-Clone o repositório no outro PC, instale Node.js e cloudflared e siga a seção "Servidor". Copie também `server/.env` e `activity/.env` (e `SENHA-TRANSMISSOR.txt`, se usar o relay de teste), que não vão para o GitHub. Se o endereço mudar, atualize o URL Mapping no portal e `LAELE_SERVIDOR` no Actions, e gere os instaladores de novo.
+Clone o repositório no outro PC, instale Node.js e cloudflared e siga a seção "Servidor". Copie também `server/.env` e `activity/.env` (e `SENHA-TRANSMISSOR.txt`, se usar o relay de teste), que não vão para o GitHub. Se o endereço mudar, atualize o URL Mapping no portal e passe o endereço novo para quem transmite.
 
 ## Problemas comuns
 
-- **"Não consegui falar com o servidor"**: o relay não está rodando, ou o endereço embutido no app (`LAELE_SERVIDOR`) não é o do servidor.
+- **"Não consegui falar com o servidor"**: o relay não está rodando, ou o endereço digitado no app não é o do servidor (**Alterar servidor ou senha**).
 - **"Sua conta já está transmitindo em outro lugar"**: cada conta do Discord abre uma transmissão por vez.
 - **"Muitas tentativas de transmitir seguidas"**: o relay aceita 30 tentativas por IP a cada 10 minutos. Espere ou reinicie o relay.
-- **"Senha errada"** / **"Muitas senhas erradas seguidas"** (só no relay de teste, sem bot): confira `SENHA-TRANSMISSOR.txt` (e reinicie o relay se ela foi trocada). Depois de 5 erros seguidos o relay bloqueia aquele IP por 10 minutos.
+- **"Senha errada"** / **"Muitas senhas erradas seguidas"** : confira `SENHA-TRANSMISSOR.txt` (e reinicie o relay se ela foi trocada). Depois de 5 erros seguidos o relay bloqueia aquele IP por 10 minutos.
 - **"Este aparelho não consegue mostrar vídeo …"**: o navegador de quem assiste não decodifica o codec escolhido pelo laele viewer.
 - **Eco do Discord mesmo assim**: a exclusão vale para o app desktop do Discord. Discord aberto no navegador não é excluído.
 - **Seletor diz "Bot do Discord fora do ar"**: falta o token em `server/.env`, o token está errado (veja o terminal do relay) ou o bot não foi adicionado a nenhum servidor.

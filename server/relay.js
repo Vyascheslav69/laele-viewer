@@ -38,7 +38,7 @@ if (!passwordLine) try {
 } catch {
   // arquivo ausente: cai na mensagem abaixo
 }
-// Com login do Discord (DISCORD_CLIENT_SECRET e bot) a senha não é usada: a conta do Discord identifica quem transmite.
+// Com login do Discord (DISCORD_CLIENT_SECRET e bot) a senha é opcional: sem ela, a conta do Discord basta para transmitir.
 if (!passwordLine && !(process.env.DISCORD_CLIENT_SECRET && bot.enabled)) {
   console.error('Falta a senha (relay sem bot do Discord): defina SENHA_TRANSMISSOR ou crie SENHA-TRANSMISSOR.txt com a senha na linha 2.');
   process.exit(1);
@@ -317,8 +317,8 @@ function onPublish(ws, ip) {
         return ws.close(4002, 'hello inválido');
       }
       if (!publishesPerIp.hit(ip)) return send(ws, { type: 'error', code: 'limite' }), ws.close(4029, 'limite');
-      // Com login do Discord a sessão identifica a pessoa; o "password" de versões antigas do laele viewer é ignorado.
-      if (!discordLogin()) {
+      // A senha, se configurada, vale sempre (também com login do Discord); sem senha basta a conta do Discord.
+      if (passwordHash || !discordLogin()) {
         const pass = tryPassword(ip, hello.password);
         if (pass !== 'ok') return send(ws, { type: 'error', code: pass }), ws.close(4003, pass);
       }

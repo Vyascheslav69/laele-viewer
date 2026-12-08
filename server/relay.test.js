@@ -1,4 +1,4 @@
-// Teste do relay: senha (e bloqueio), modo Discord sem senha, limite por IP, nome único, repasse de quadros, quadro-chave para quem entra no meio,
+// Teste do relay: senha (e bloqueio), modo Discord com senha, limite por IP, nome único, repasse de quadros, quadro-chave para quem entra no meio,
 // contagem de quem assiste e apontar na tela.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -173,7 +173,7 @@ assert.equal(await fwd('9.9.9.9', 'segredo'), 'bloqueado');
 assert.equal(await fwd('9.9.9.9, 8.8.8.8', 'segredo'), 'ok'); // só o último IP conta
 await new Promise((r) => setTimeout(r, 50));
 
-// modo Discord (Discord de mentira): a sessão basta, sem senha
+// modo Discord (Discord de mentira): sessão + senha (viaDiscord manda a senha certa por padrão)
 fakeDiscord.login = () => true;
 const contas = { 42: { name: 'Bia', channel: null, avatar: null }, 43: { name: 'Davi', channel: null, avatar: null } };
 fakeDiscord.member = async (id) => contas[id] ?? null;
@@ -181,8 +181,9 @@ const viaDiscord = (hello, ip = '7.7.7.7') => publisher(undefined, undefined, { 
 const bia = await viaDiscord({ session: makeSession('42') });
 assert.equal(bia.reply.type, 'ok');
 assert.match(bia.reply.room, /^[A-Z2-9]{3}-[A-Z2-9]{3}$/); // fora de call: código de sala
-// versão antiga do laele viewer manda "password" (até errada): aceito e ignorado
-assert.equal((await viaDiscord({ session: makeSession('43'), password: 'errada' })).reply.type, 'ok');
+// com senha configurada, a sessão sozinha não basta
+assert.equal((await viaDiscord({ session: makeSession('43'), password: 'errada' })).reply.code, 'senha');
+assert.equal((await viaDiscord({ session: makeSession('43') })).reply.type, 'ok');
 // a mesma conta não abre duas transmissões, nem com o apelido de outro servidor
 contas[42].name = 'Bia no outro servidor';
 assert.equal((await viaDiscord({ session: makeSession('42') })).reply.code, 'conta');

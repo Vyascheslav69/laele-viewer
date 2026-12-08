@@ -29,36 +29,37 @@ let startedAt = 0;
 
 /* ---------- dados salvos ---------- */
 
-// Versões antigas guardavam endereço e senha: o endereço agora é fixo e a conta do Discord basta.
-localStorage.removeItem('server');
-localStorage.removeItem('password');
+// Endereço e senha ficam salvos no app (nada embutido no instalador): digita uma vez só.
 const settings = () => ({
+  server: localStorage.getItem('server') ?? '',
+  password: localStorage.getItem('password') ?? '',
   name: localStorage.getItem('name') ?? '', // só em relay de teste, sem login do Discord
   session: localStorage.getItem('session') ?? '', // login do Discord, assinado pelo relay
 });
-let askName = false; // relay de teste sem login do Discord: nome e senha digitados
-let testPassword = ''; // senha do relay de teste, só enquanto o app está aberto
+let askName = !!settings().name && !settings().session; // relay de teste sem login do Discord: nome digitado
 let me = null; // { name } da conta do Discord vinculada
-const SERVER_DOWN = 'Não consegui falar com o servidor. Tente de novo em instantes.';
+const SERVER_DOWN = 'Não consegui falar com o servidor. Confira o endereço e se ele está ligado.';
 
 // Erro de um ipcRenderer.invoke sem o prefixo "Error invoking remote method …".
 const ipcError = (e) => e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
 function showSetup(error = '') {
-  $('name').value = settings().name;
-  $('password').value = testPassword;
-  $('name-field').hidden = $('password-field').hidden = !askName;
-  $('setup-submit').textContent = askName ? 'Salvar' : 'Entrar com o Discord';
+  const s = settings();
+  $('server').value = s.server;
+  $('password').value = s.password;
+  $('name').value = s.name;
+  $('name-field').hidden = !askName;
+  $('setup-submit').textContent = askName || s.session ? 'Salvar' : 'Entrar com o Discord';
   $('setup-error').textContent = error;
   app.hidden = true;
   setupForm.hidden = false;
-  $(askName ? (settings().name ? 'password' : 'name') : 'setup-submit').focus();
+  $(!s.server ? 'server' : askName && !s.name ? 'name' : 'password').focus();
 }
 
 function showApp() {
   const s = settings();
   $('who').textContent = s.session ? me?.name ?? '' : s.name;
-  $('edit').textContent = s.session ? 'Desvincular conta' : 'Trocar nome ou senha';
+  $('unlink').hidden = !s.session;
   setupForm.hidden = true;
   app.hidden = false;
   loadSources();
@@ -75,17 +76,18 @@ setupForm.onsubmit = async (e) => {
   e.preventDefault();
   const submit = $('setup-submit');
   submit.disabled = true;
+  const server = $('server').value.trim().replace(/\/+$/, '');
+  localStorage.setItem('server', server);
+  localStorage.setItem('password', $('password').value);
   try {
-    const { discord, clientId } = await window.capture.serverInfo();
+    const { discord, clientId } = await window.capture.serverInfo(server);
     if (!discord) {
       const name = $('name').value.trim();
-      const password = $('password').value;
-      if (!askName || !name || !password) {
+      if (!askName || !name || !$('password').value) {
         askName = true;
         return showSetup('Este servidor de teste não tem login do Discord: escreva seu nome e a senha.');
       }
       localStorage.setItem('name', name);
-      testPassword = password;
       localStorage.removeItem('session');
       return showApp();
     }
@@ -93,7 +95,7 @@ setupForm.onsubmit = async (e) => {
     if (settings().session) return showApp();
     if (!clientId) throw new Error('bot-fora'); // bot ainda conectando ou caído
     $('setup-error').textContent = 'Clique em "Autorizar" na janela que abriu no Discord…';
-    localStorage.setItem('session', await window.capture.discordLogin(clientId));
+    localStorage.setItem('session', await window.capture.discordLogin(server, clientId));
     me = null;
     showApp();
   } catch (error) {
@@ -111,8 +113,8 @@ setupForm.onsubmit = async (e) => {
   }
 };
 
-// "Desvincular conta" (ou, no relay de teste, trocar nome e senha).
-$('edit').onclick = () => {
+$('edit').onclick = () => showSetup();
+$('unlink').onclick = () => {
   localStorage.removeItem('session');
   me = null;
   showSetup();
@@ -125,10 +127,10 @@ const log = (level, ...parts) => window.capture.log(level, parts.join(' '));
 /* ---------- conta do Discord: nome no servidor ---------- */
 
 async function refreshMe() {
-  const { session } = settings();
+  const { server, session } = settings();
   if (!session) return;
   try {
-    me = await window.capture.me(session);
+    me = await window.capture.me(server, session);
     $('who').textContent = me.name;
   } catch (e) {
     const code = ipcError(e);
@@ -339,14 +341,18 @@ function fitSize(w, h, res) {
 }
 
 async function connect(name) {
-  const url = (await window.capture.server()).replace(/^http/, 'ws') + '/ws/publish';
+  const { server, password, session } = settings();
   return new Promise((resolve, reject) => {
-    const sock = new WebSocket(url);
+    let sock;
+    try {
+      sock = new WebSocket(server.replace(/^http/, 'ws') + '/ws/publish');
+    } catch {
+      return reject(new Error('servidor')); // endereço inválido
+    }
     sock.binaryType = 'arraybuffer';
     const timer = setTimeout(() => (sock.close(), reject(new Error('servidor'))), 8000);
     // Com a conta vinculada o relay tira o nome e a call da sessão (e o bot sempre avisa na call).
-    const { session } = settings();
-    sock.onopen = () => sock.send(JSON.stringify(session ? { session } : { name, password: testPassword }));
+    sock.onopen = () => sock.send(JSON.stringify(session ? { session, password } : { name, password }));
     sock.onerror = () => (clearTimeout(timer), reject(new Error('servidor')));
     sock.onmessage = (e) => {
       clearTimeout(timer);
@@ -672,13 +678,13 @@ async function start() {
     const msg = err.message;
     log('erro', 'falha ao iniciar a transmissão:', err.stack ?? msg);
     stop();
-    if (msg === 'senha') return (askName = true), showSetup('Senha errada. Confira com quem cuida do servidor.');
-    if (msg === 'bloqueado') return (askName = true), showSetup('Muitas senhas erradas seguidas. Espere 10 minutos e tente de novo.');
+    if (msg === 'senha') return showSetup('Senha errada. Confira com quem cuida do servidor.');
+    if (msg === 'bloqueado') return showSetup('Muitas senhas erradas seguidas. Espere 10 minutos e tente de novo.');
     if (msg === 'limite') return setState('error', 'Muitas tentativas de transmitir seguidas. Espere alguns minutos e tente de novo.');
     if (msg === 'conta') return setState('error', 'Sua conta já está transmitindo em outro lugar. Pare aquela transmissão e tente de novo.');
     if (msg === 'nome') {
       const who = settings().session ? me?.name ?? 'você' : name;
-      return setState('error', `Já tem alguém transmitindo como ${who}.${settings().session ? '' : ' Troque seu nome em "Trocar nome ou senha".'}`);
+      return setState('error', `Já tem alguém transmitindo como ${who}.${settings().session ? '' : ' Troque seu nome em "Alterar servidor ou senha".'}`);
     }
     if (msg === 'sessao') {
       localStorage.removeItem('session');
@@ -790,5 +796,6 @@ window.capture.onUpdateProgress((pct) => {
   updateStatus.textContent = pct < 100 ? `Baixando… ${pct}%` : 'Instalando… o laele viewer fecha e abre de novo sozinho.';
 });
 
-if (settings().session) showApp();
+// Já configurado: abre direto, sem pedir nada.
+if (settings().server && (settings().session || settings().name)) showApp();
 else showSetup();

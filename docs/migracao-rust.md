@@ -39,14 +39,13 @@ protocolo. Tudo o que está aqui foi tirado do código atual (versão 1.7.0) e d
 Fonte: `server/relay.js` e `broadcaster/renderer.js`.
 
 - **Conexão:** WebSocket em `<servidor>/ws/publish`, com `http` trocado por `ws` (`https` vira `wss`).
-- **Endereço do servidor:** vem embutido no app (`broadcaster/servidor.json`, gravado pelo GitHub Actions a partir do
-  segredo `LAELE_SERVIDOR`; a variável de ambiente `LAELE_SERVIDOR` ao abrir o app sobrescreve, para testes). Sem os
-  dois, `http://localhost:8787`. A pessoa não digita endereço nem senha desde a 1.7.0.
-- **Primeira mensagem (texto JSON):** com login do Discord no servidor, só `{ "session": "<sessão>" }` (o relay ignora o
-  `"password"` que versões antigas ainda mandam). Relay de teste, sem login do Discord: `{ "name": "<nome>", "password": "<senha>" }`
-  (a senha só fica na memória enquanto o app está aberto).
+- **Endereço do servidor e senha:** digitados uma vez na tela inicial e salvos no app (`localStorage`), desde a 2.1.0.
+  Nada fica embutido no instalador.
+- **Primeira mensagem (texto JSON):** com login do Discord no servidor, `{ "session": "<sessão>", "password": "<senha>" }` (a
+  senha só é conferida se o relay tiver uma configurada). Relay de teste, sem login do Discord: `{ "name": "<nome>", "password": "<senha>" }`
+  (salva no app, como o endereço).
 - **Resposta:** `{ "type": "ok" }` ou `{ "type": "error", "code": "<código>" }`. Códigos e o que mostrar:
-  - `senha`: senha errada (só relay de teste), volta para a configuração;
+  - `senha`: senha errada, volta para a configuração;
   - `bloqueado`: 5 senhas erradas seguidas (só relay de teste), o IP fica 10 minutos bloqueado;
   - `limite`: muitas tentativas de transmitir seguidas do mesmo IP (30 em 10 min): "espere alguns minutos";
   - `conta`: esta conta do Discord já está transmitindo em outro lugar;

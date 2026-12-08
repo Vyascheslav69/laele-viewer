@@ -50,14 +50,6 @@ jobs:
           cache: npm
           cache-dependency-path: broadcaster/package-lock.json
       - run: npm ci
-      # Endereço do servidor embutido no app (variável ou secret LAELE_SERVIDOR do repositório; fora do git).
-      - name: Grava o endereço do servidor
-        shell: bash
-        env:
-          LAELE_SERVIDOR: ${{ vars.LAELE_SERVIDOR || secrets.LAELE_SERVIDOR }}
-        run: |
-          if [ -z "$LAELE_SERVIDOR" ]; then echo "::error::Defina LAELE_SERVIDOR em Settings > Secrets and variables > Actions"; exit 1; fi
-          node -e 'require("fs").writeFileSync("servidor.json", JSON.stringify({ servidor: process.env.LAELE_SERVIDOR }))'
       # Ajudante nativo laele-captura (docs/modulo-nativo.md). Se não compilar, o instalador sai sem ele e o app usa o
       # WebCodecs: os passos não derrubam o job e o package.json só copia o binário que existir.
       # rustup já vem nos runners: sem action de terceiros num job que pode escrever na Release.

@@ -294,20 +294,18 @@ ipcMain.handle('install-update', async () => {
 ipcMain.handle('screen-access', () => (process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted'));
 /* ---------- conta do Discord (pelo processo principal: a página file:// esbarraria em CORS) ---------- */
 
-// Endereço do relay: fixo na compilação (servidor.json, gravado pelo GitHub Actions a partir de LAELE_SERVIDOR, fora do
-// git). LAELE_SERVIDOR ao abrir o app sobrescreve (testes); sem nenhum dos dois, o relay local (npm start).
-const SERVER = (process.env.LAELE_SERVIDOR || (() => {
+// Endereço do relay: digitado no laele viewer e salvo nele (nada embutido no instalador). Endereço inválido = "servidor".
+const at = (server, path) => {
   try {
-    return require('./servidor.json').servidor;
+    return new URL(path, server);
   } catch {
-    return '';
+    throw new Error('servidor');
   }
-})() || 'http://localhost:8787').replace(/\/+$/, '');
-ipcMain.handle('server', () => SERVER);
+};
 
 // O servidor tem login do Discord? Sem ele, o laele viewer pede o nome digitado.
-ipcMain.handle('server-info', async () => {
-  const res = await fetch(new URL('/auth/config', SERVER)).catch(() => null);
+ipcMain.handle('server-info', async (_, server) => {
+  const res = await fetch(at(server, '/auth/config')).catch(() => null);
   if (!res) throw new Error('servidor');
   return res.ok ? res.json() : { discord: false }; // relay antigo, sem /auth
 });
@@ -370,17 +368,17 @@ function discordAuthorize(clientId) {
   })();
 }
 
-ipcMain.handle('discord-login', async (_, clientId) => {
+ipcMain.handle('discord-login', async (_, server, clientId) => {
   const code = await discordAuthorize(clientId);
-  const res = await fetch(new URL('/auth/discord', SERVER), { method: 'POST', body: JSON.stringify({ code }) }).catch(() => null);
+  const res = await fetch(at(server, '/auth/discord'), { method: 'POST', body: JSON.stringify({ code }) }).catch(() => null);
   if (!res) throw new Error('servidor');
   if (!res.ok) throw new Error(`o servidor não confirmou a conta (${res.status})`);
   return (await res.json()).session;
 });
 
 // Nome no servidor e call atual de quem está logado.
-ipcMain.handle('me', async (_, session) => {
-  const res = await fetch(new URL('/me', SERVER), { headers: { 'X-Session': session } }).catch(() => null);
+ipcMain.handle('me', async (_, server, session) => {
+  const res = await fetch(at(server, '/me'), { headers: { 'X-Session': session } }).catch(() => null);
   if (!res) throw new Error('servidor');
   if (res.status === 403) throw new Error('sessao');
   if (res.status === 404) throw new Error('discord');

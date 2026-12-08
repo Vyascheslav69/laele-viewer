@@ -36,15 +36,20 @@
     <form id="setup" class="view" hidden>
       <header>
         <h1>laele viewer</h1>
-        <p class="hint">Entre com sua conta do Discord (com o Discord aberto neste PC): o nome que seus amigos veem é o seu apelido no servidor. Fica salvo para as próximas vezes.</p>
+        <p class="hint">Coloque o endereço e a senha que o dono do servidor passou e entre com sua conta do Discord (com o Discord aberto neste PC). Fica tudo salvo para as próximas vezes.</p>
       </header>
+
+      <label class="field">
+        <span>Endereço do servidor</span>
+        <input id="server" type="url" placeholder="https://…" autocomplete="off" required />
+      </label>
 
       <!-- Só em relay de teste, sem login do Discord. -->
       <label id="name-field" class="field" hidden>
         <span>Seu nome</span>
         <input id="name" maxlength="32" autocomplete="off" />
       </label>
-      <label id="password-field" class="field" hidden>
+      <label class="field">
         <span>Senha para transmitir</span>
         <input id="password" type="password" autocomplete="off" />
       </label>
@@ -66,7 +71,8 @@
             Código da sala: <button id="room-code" class="room-code" type="button" title="Copiar"></button>
           </p>
           <div class="links">
-            <button id="edit" class="link" type="button">Desvincular conta</button>
+            <button id="edit" class="link" type="button">Alterar servidor ou senha</button>
+            <button id="unlink" class="link" type="button">Desvincular conta</button>
           </div>
         </div>
       </header>

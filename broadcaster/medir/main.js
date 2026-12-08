@@ -125,11 +125,12 @@ async function cdpEval(expression) {
 }
 
 // Relay de teste pede nome e senha; depois escolhe qualidade e o padrão e começa a transmitir.
-const DRIVE = (res, fps) => `(async () => {
+const DRIVE = (relay, res, fps) => `(async () => {
   const $ = (id) => document.getElementById(id);
   const wait = async (f, what) => { for (let i = 0; i < 300; i++) { const v = f(); if (v) return v; await new Promise((r) => setTimeout(r, 100)); } throw new Error('esperando ' + what); };
   await wait(() => !$('setup').hidden || !$('app').hidden, 'a tela inicial');
   if (!$('setup').hidden) {
+    $('server').value = '${relay}';
     $('setup-submit').click();
     await wait(() => !$('name-field').hidden, 'o campo de nome');
     $('name').value = 'medir';
@@ -172,7 +173,6 @@ app.whenReady().then(async () => {
       ? ['--servidor', `${RELAY.replace('http', 'ws')}/ws/publish`, '--janela', 'laele medir', '--res', RES, '--fps', FPS]
       : [...(APP ? [] : [BROADCASTER]), `--remote-debugging-port=${CDP}`, `--user-data-dir=${userData}`];
     const broadcaster = spawn(exe, args, {
-      env: { ...process.env, LAELE_SERVIDOR: RELAY },
       stdio: PUBLISHER ? ['ignore', 'ignore', 'inherit'] : 'ignore',
     });
     children.push(broadcaster);
@@ -184,7 +184,7 @@ app.whenReady().then(async () => {
       if (i === 99 || broadcaster.exitCode !== null) throw new Error('o publicador não começou a transmitir');
       await sleep(200);
     }
-    if (!PUBLISHER) status = await cdpEval(DRIVE(RES, FPS));
+    if (!PUBLISHER) status = await cdpEval(DRIVE(RELAY, RES, FPS));
     console.log(`laele viewer: ${status}`);
     // Hora em que o app manda cada quadro de vídeo (só observa: embrulha o WebSocket.send da página).
     if (!PUBLISHER) await cdpEval(`(() => {
