@@ -435,7 +435,9 @@ function startCapture(pid) {
   // Sem Discord aberto, exclui o próprio laele viewer (mantém o mesmo modo de captura).
   capture.startSystemAudio((chunk) => win?.webContents.send('audio', chunk), pid ?? process.pid);
   capturing = true;
-  log('info', pid ? `captura de som iniciada sem o Discord (pid ${pid})` : 'captura de som iniciada (Discord desktop não está aberto)');
+  // Linux: Discord em Flatpak (PID aninhado) só fica fora com o loopback-capture corrigido (patches/).
+  const flatpak = (() => { try { return /^NSpid:\s*\d+\s+\d+/m.test(fs.readFileSync(`/proc/${pid}/status`, 'utf8')); } catch { return false; } })();
+  log('info', pid ? `captura de som iniciada sem o Discord (pid ${pid}${flatpak ? ', Flatpak' : ''})` : 'captura de som iniciada (Discord desktop não está aberto)');
 }
 
 async function checkDiscord() {

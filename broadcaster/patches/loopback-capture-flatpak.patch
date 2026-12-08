@@ -1,0 +1,123 @@
+diff -ru a/src/linux.rs b/src/linux.rs
+--- a/src/linux.rs	2026-12-07 21:30:50.406839000 -0300
++++ b/src/linux.rs	2026-12-07 21:31:09.416172300 -0300
+@@ -363,6 +363,15 @@
+                     client.pulse_server,
+                 )
+             });
++            // Flatpak apps report the PID from inside their sandbox, which on the host is some
++            // unrelated process (often a kernel thread); map it back to the sandboxed member.
++            let pid = pid.map(|pid| {
++                if !tree.sandboxed() || tree.contains(pid) {
++                    return pid;
++                }
++                let binary = node.props.get("application.process.binary").map(String::as_str);
++                tree.sandboxed_member(pid, binary).unwrap_or(pid)
++            });
+             let Some(pid) = pid.filter(|pid| read_identity(*pid).is_some()) else {
+                 if !node.unknown_reported && node.discovered.elapsed() > Duration::from_secs(2) {
+                     eprintln!("loopback-capture: cannot identify the owner of playback node {id}; skipping it during filtered capture");
+diff -ru a/src/process_tree.rs b/src/process_tree.rs
+--- a/src/process_tree.rs	2026-12-07 21:30:50.404337800 -0300
++++ b/src/process_tree.rs	2026-12-07 21:31:09.415135300 -0300
+@@ -24,12 +24,33 @@
+     })
+ }
+ 
++/// The PID inside a nested PID namespace (the last `NSpid` field of `/proc/<pid>/status`), as Flatpak apps have.
++fn parse_nested_pid(status: &str) -> Option<u32> {
++    let ids: Vec<u32> = status
++        .lines()
++        .find_map(|line| line.strip_prefix("NSpid:"))?
++        .split_whitespace()
++        .map(|id| id.parse().ok())
++        .collect::<Option<_>>()?;
++    (ids.len() > 1).then(|| *ids.last().unwrap())
++}
++
++fn read_nested_pid(pid: u32) -> Option<u32> {
++    parse_nested_pid(&fs::read_to_string(format!("/proc/{pid}/status")).ok()?)
++}
++
++/// `comm` is the executable name cut to 15 bytes.
++fn comm_matches(comm: &str, binary: &str) -> bool {
++    !comm.is_empty() && binary.starts_with(comm) && (comm.len() == binary.len() || comm.len() == 15)
++}
++
+ pub fn read_identity(pid: u32) -> Option<Identity> {
+     parse_stat(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+ }
+ 
+ pub struct ProcessTree {
+     members: HashMap<u32, u64>,
++    sandboxed: bool,
+ }
+ 
+ impl ProcessTree {
+@@ -38,11 +59,28 @@
+             .ok_or_else(|| format!("Cannot read /proc/{root}/stat for the target process"))?;
+         let mut tree = Self {
+             members: HashMap::from([(root, identity.started)]),
++            sandboxed: read_nested_pid(root).is_some(),
+         };
+         tree.refresh();
+         Ok(tree)
+     }
+ 
++    /// The target runs in its own PID namespace (Flatpak): PipeWire sees the PIDs from inside it.
++    pub fn sandboxed(&self) -> bool {
++        self.sandboxed
++    }
++
++    /// The member whose PID inside the sandbox is `nested`, with the same executable name when it is known.
++    pub fn sandboxed_member(&self, nested: u32, binary: Option<&str>) -> Option<u32> {
++        self.members.keys().copied().find(|&pid| {
++            read_nested_pid(pid) == Some(nested)
++                && binary.is_none_or(|binary| {
++                    fs::read_to_string(format!("/proc/{pid}/comm"))
++                        .is_ok_and(|comm| comm_matches(comm.trim_end(), binary))
++                })
++        })
++    }
++
+     pub fn contains(&mut self, pid: u32) -> bool {
+         self.contains_with(pid, read_identity)
+     }
+@@ -109,6 +147,7 @@
+     fn remembers_descendants_after_reparenting_but_rejects_reused_pids() {
+         let mut tree = ProcessTree {
+             members: HashMap::from([(10, 100)]),
++            sandboxed: false,
+         };
+         let mut processes = HashMap::from([
+             (10, identity(1, 100)),
+@@ -126,9 +165,29 @@
+     }
+ 
+     #[test]
++    fn reads_the_pid_inside_a_sandbox() {
++        let status = "Name:	Discord
++Tgid:	9924
++NSpid:	9924	2
++NSsid:	1
++";
++        assert_eq!(parse_nested_pid(status), Some(2));
++        assert_eq!(parse_nested_pid("Name:	bash
++NSpid:	4000
++"), None);
++        assert_eq!(parse_nested_pid("Name:	bash
++"), None);
++        assert!(comm_matches("Discord", "Discord"));
++        assert!(comm_matches("WEBRTC VoiceEng", "WEBRTC VoiceEngine"));
++        assert!(!comm_matches("Disc", "Discord"));
++        assert!(!comm_matches("firefox", "Discord"));
++    }
++
++    #[test]
+     fn malformed_or_inaccessible_ancestry_fails_closed() {
+         let mut tree = ProcessTree {
+             members: HashMap::from([(10, 100)]),
++            sandboxed: false,
+         };
+         assert!(!tree.contains_with(50, |_| None));
+         assert!(!tree.contains_with(50, |_| Some(identity(50, 200))));

@@ -72,6 +72,22 @@ jobs:
         if: runner.os == 'Linux'
         continue-on-error: true
         run: sudo apt-get update && sudo apt-get install -y pkg-config libclang-dev libpipewire-0.3-dev libva-dev libdbus-1-dev libx11-dev libxrandr-dev
+      # Som do PC sem o Discord em Flatpak: o loopback-capture não reconhecia os processos de dentro do Flatpak e o som
+      # do Discord entrava na transmissão (eco). Recompila com patches/loopback-capture-flatpak.patch; se falhar, ou se
+      # o resultado pedir uma glibc mais nova que a do binário pronto (2.34), fica o binário pronto do pacote.
+      - name: loopback-capture com a correção do Flatpak (Linux)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        working-directory: broadcaster/node_modules/loopback-capture
+        run: |
+          patch -p1 < ../../patches/loopback-capture-flatpak.patch
+          node scripts/build-native.mjs
+          novo=build/Release/loopback_capture_addon.node
+          glibc=$(objdump -T "$novo" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
+          if [ "$(printf '%s\n' "$glibc" GLIBC_2.34 | sort -V | tail -1)" != GLIBC_2.34 ]; then
+            echo "::warning::loopback-capture recompilado pede $glibc; mantendo o binário pronto"; exit 1
+          fi
+          cp "$novo" prebuilds/linux-x64/loopback_capture_addon.node
       - name: Compila o ajudante nativo
         continue-on-error: true
         shell: bash
