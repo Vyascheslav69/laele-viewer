@@ -195,14 +195,21 @@ async function listSourcesWindows() {
 }
 
 // Mac/Linux: sem o PowerShell, o getSources roda de novo só quando a janela ganha foco.
-// No Wayland cada getSources abre o seletor do sistema (portal), e fechá-lo devolve o foco à janela: pedir de novo no
-// foco abria o seletor sem parar. Lá a lista é só a fonte escolhida, e só se pede outra quando a pessoa clica nela.
+// No Wayland cada getSources abre o seletor do sistema (portal) e devolve só o que a pessoa escolheu: lá a lista não é
+// automática, só muda pelo botão "Escolher tela ou janela" (pick-source).
 const wayland = process.platform === 'linux' && (process.env.XDG_SESSION_TYPE === 'wayland' || !!process.env.WAYLAND_DISPLAY);
 async function listSourcesOther() {
-  if (!otherList) otherList = (await fetchSources()).map((s) => ({ id: s.id, name: s.name, escolher: wayland }));
-  return otherList;
+  if (!otherList && !wayland) otherList = (await fetchSources()).map((s) => ({ id: s.id, name: s.name }));
+  return otherList ?? [];
 }
-ipcMain.handle('pick-again', () => (otherList = null));
+ipcMain.handle('source-picker', () => wayland);
+// Devolve se a pessoa escolheu algo (cancelar o seletor mantém a escolha anterior).
+ipcMain.handle('pick-source', async () => {
+  const list = (await fetchSources()).map((s) => ({ id: s.id, name: s.name }));
+  if (list.length) otherList = list;
+  log('info', `seletor do sistema: ${list.length ? list.map((s) => s.id).join(', ') : 'nada escolhido'}`);
+  return list.length > 0;
+});
 
 ipcMain.handle('list-sources', async () => {
   let list;
@@ -215,7 +222,8 @@ ipcMain.handle('list-sources', async () => {
   // A própria janela do laele viewer fica fora da lista (compara o HWND: o id de mídia dela termina em :1, o da lista em :0).
   // Miniaturas de janelas que já fecharam não ficam acumulando.
   for (const id of thumbs.keys()) if (!list.some((s) => s.id === id)) thumbs.delete(id);
-  const own = win && `window:${win.getMediaSourceId().split(':')[1]}:`;
+  // No Wayland a lista é a escolha da pessoa no seletor (e lá os ids não são HWND/XID): não filtra.
+  const own = !wayland && win && `window:${win.getMediaSourceId().split(':')[1]}:`;
   return list.filter((s) => !own || !s.id.startsWith(own)).map((s) => ({ ...s, thumb: thumbs.get(s.id) }));
 });
 

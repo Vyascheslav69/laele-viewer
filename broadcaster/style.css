@@ -193,6 +193,20 @@ input:disabled { opacity: 0.6; }
 .source:disabled { cursor: default; opacity: 0.45; }
 .source[aria-checked='true']:disabled { opacity: 1; }
 
+.pick {
+  justify-self: start;
+  font: inherit;
+  font-size: 13px;
+  color: var(--lilac);
+  background: var(--plum);
+  border: 1px dashed var(--violet);
+  border-radius: 10px;
+  padding: 10px 16px;
+  cursor: pointer;
+}
+.pick:hover { box-shadow: 0 0 18px rgb(139 92 246 / 0.35); }
+.pick:disabled { opacity: 0.45; cursor: default; }
+
 .link {
   justify-self: start;
   font: inherit;

@@ -147,7 +147,7 @@ setInterval(() => !app.hidden && document.hasFocus() && refreshMe(), 5000);
 /* ---------- fontes ---------- */
 
 let loadingSources = false;
-const sourceLabel = (s) => (s.minimized ? `${s.name} (minimizada)` : s.escolher ? `${s.name} (clique para trocar)` : s.name);
+const sourceLabel = (s) => (s.minimized ? `${s.name} (minimizada)` : s.name);
 const setThumb = (img, thumb) => (thumb ? (img.src = thumb) : img.removeAttribute('src'));
 
 async function loadSources() {
@@ -187,16 +187,8 @@ async function loadSources() {
       const label = document.createElement('span');
       label.textContent = sourceLabel(s);
       b.append(img, label);
-      b.onclick = async () => {
-        if (s.id === selectedId) {
-          if (!s.escolher) return;
-          // Wayland: abre o seletor do sistema de novo; a fonte nova volta como o único item da lista.
-          await window.capture.pickAgain();
-          while (loadingSources) await new Promise((r) => setTimeout(r, 50));
-          await loadSources();
-          if (selectedId !== s.id) liveChange(() => applyVideo(true));
-          return;
-        }
+      b.onclick = () => {
+        if (s.id === selectedId) return;
         selectedId = s.id;
         sourcesEl.querySelectorAll('.source').forEach((el) => el.setAttribute('aria-checked', el === b));
         // Ao vivo: troca a captura sem derrubar a conexão.
@@ -209,6 +201,24 @@ async function loadSources() {
 
 // Lista viva: atualiza a cada 1 s, só com a janela em primeiro plano.
 setInterval(() => !app.hidden && document.hasFocus() && loadSources(), 1000);
+
+// Linux com Wayland: a lista não é automática; o botão abre o seletor do sistema e a escolha vira a lista.
+const pickBtn = $('pick');
+window.capture.sourcePicker().then((sim) => (pickBtn.hidden = !sim));
+pickBtn.onclick = async () => {
+  pickBtn.disabled = true;
+  let escolheu;
+  try {
+    escolheu = await window.capture.pickSource();
+  } finally {
+    pickBtn.disabled = app.dataset.state === 'connecting';
+  }
+  if (!escolheu) return;
+  while (loadingSources) await new Promise((r) => setTimeout(r, 50));
+  const antes = selectedId;
+  await loadSources();
+  if (selectedId !== antes) liveChange(() => applyVideo(true)); // ao vivo: troca sem derrubar
+};
 
 /* ---------- qualidade ---------- */
 
@@ -266,6 +276,7 @@ function setState(state, text) {
   // Ao vivo dá para trocar tela e qualidade; só durante a conexão fica travado.
   const connecting = state === 'connecting';
   sourcesEl.querySelectorAll('button').forEach((b) => (b.disabled = connecting));
+  $('pick').disabled = connecting;
   document.querySelectorAll('.seg button').forEach((b) => (b.disabled = connecting));
   toggleBtn.disabled = state === 'connecting';
   $('toggle-label').textContent = state === 'live' ? 'Parar transmissão' : state === 'connecting' ? 'Conectando…' : 'Transmitir';
