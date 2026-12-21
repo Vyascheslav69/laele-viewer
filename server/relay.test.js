@@ -197,6 +197,7 @@ assert.equal((await publisher('julia')).reply.type, 'ok');
   };
   assert.equal((await join(ok.code === '000000000' ? '000000001' : '000000000')).reply.code, 'codigo');
   host.send(JSON.stringify({ type: 'config', video: { codec: 'vp8' } }));
+  host.send(frame(0, 1)); // vídeo sem ninguém conectado: descartado (antes derrubava o relay)
   await new Promise((r) => setTimeout(r, 50));
   const toHost = nextMsg(host);
   const ctl = await join(ok.code.replace(/(\d{3})(?=\d)/g, '$1 '));

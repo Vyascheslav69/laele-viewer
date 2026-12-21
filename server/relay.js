@@ -329,7 +329,7 @@ async function checkPublisher(ws, ip, hello) {
 
 // Repassa um pacote de mídia a quem assiste. Atrasado: descarta vídeo até o próximo quadro-chave em vez de acumular.
 function sendMedia(v, kind, data) {
-  if (v?.readyState !== v.OPEN) return;
+  if (!v || v.readyState !== v.OPEN) return; // acesso remoto: o PC pode mandar vídeo antes de alguém conectar
   if (kind !== AUDIO) {
     if (kind === VIDEO_DELTA && v.needKey) return;
     if (v.bufferedAmount > MAX_BUFFERED) return void (v.needKey = true);
