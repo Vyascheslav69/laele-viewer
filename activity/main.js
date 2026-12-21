@@ -575,6 +575,8 @@ async function poll() {
     if (session) headers['X-Session'] = session;
     const res = await fetch(`/streams?${access()}`, { headers });
     denied = res.status === 403;
+    // Aberto no navegador (fora do Discord): o endereço serve para o acesso remoto.
+    if (denied && !instanceId) return location.replace('/acesso');
     const { streams: list, sala } = denied ? { streams: [] } : await res.json();
     if (sala === false) roomRejected();
     info = new Map(list.map((s) => [s.id, s]));

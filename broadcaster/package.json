@@ -16,8 +16,10 @@
       "build/icon.png",
       "log.js",
       "main.js",
+      "remoto.js",
       "preload.js",
       "renderer.js",
+      "remote.js",
       "index.html",
       "style.css"
     ],
@@ -34,6 +36,14 @@
         {
           "from": "nativo/target/release/laele-captura-windows.exe",
           "to": "nativo/laele-captura-windows.exe"
+        },
+        {
+          "from": "nativo/target/release/laele-remoto-windows.exe",
+          "to": "nativo/laele-remoto-windows.exe"
+        },
+        {
+          "from": "drivers",
+          "to": "drivers"
         }
       ],
       "target": "nsis",

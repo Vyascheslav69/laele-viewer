@@ -167,6 +167,26 @@ Entre num canal de voz do servidor → ícone de atividades (🚀) → escolha o
 
 Teste sem Discord: rode um relay sem `DISCORD_BOT_TOKEN` (relay de teste); aí tudo aparece para todos em http://localhost:5173.
 
+## Acesso remoto (usar o PC de outro lugar)
+
+Use o seu PC de qualquer navegador, fora de casa, sem instalar nada no outro computador.
+
+1. No laele viewer, clique no ícone de monitor ao lado do **Sobre**. O app mostra uma **senha de 9 números**.
+2. No outro computador, abra `https://<seu domínio>/acesso` e digite a senha. O botão de copiar link já leva a senha junto.
+3. Escolha o modo:
+   - **Jogos:** 60 fps, mais bitrate e o mouse preso na tela (movimento cru, como num jogo). Controles de Xbox e PlayStation ligados no navegador viram um controle de Xbox no PC. Esc solta o mouse.
+   - **Uso normal:** 30 fps, imagem mais nítida para texto, o mouse é o seu de sempre e a tela segue o tamanho da janela do navegador.
+
+Detalhes:
+- Só uma pessoa por vez. **Novo código** derruba quem está conectado; **Desligar acesso remoto** encerra tudo. Errar a senha 10 vezes bloqueia o IP por um tempo.
+- Ligar o acesso remoto para a transmissão para o Discord, se houver uma.
+- **Windows:** na primeira vez, o app oferece instalar dois drivers (pede administrador):
+  - **Tela virtual** (SudoVDA): cria uma tela do tamanho de quem conecta. Sem ele, quem conecta vê o monitor principal.
+  - **Controle** (ViGEmBus): necessário para usar controles.
+- Mouse, teclado e controle só funcionam no Windows por enquanto. No Linux e no Mac dá para ver a tela, mas não controlar.
+- O Windows não deixa controlar a tela de senha nem as janelas de administrador (UAC). Desbloqueie o PC antes de sair.
+- Quem tem a senha controla o PC. Não passe a senha para ninguém e gere um código novo se ela vazar.
+
 ## Levar o servidor para outro computador
 
 Clone o repositório no outro PC, instale Node.js e cloudflared e siga a seção "Servidor". Copie também `server/.env` e `activity/.env` (e `SENHA-TRANSMISSOR.txt`, se usar o relay de teste), que não vão para o GitHub. Se o endereço mudar, atualize o URL Mapping no portal e passe o endereço novo para quem transmite.

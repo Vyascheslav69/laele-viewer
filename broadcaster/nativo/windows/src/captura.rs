@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
-use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
+use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW};
 use windows::Win32::Media::timeBeginPeriod;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::CoTaskMemFree;
@@ -231,13 +231,15 @@ impl Origem {
 }
 
 impl Captura {
-    unsafe fn abrir(gpu: &Gpu, fonte: &Fonte, ger: u32, tx: &Sender<Aviso>) -> Result<Captura, Erro> {
+    unsafe fn abrir(gpu: &Gpu, fonte: &Fonte, cursor: bool, ger: u32, tx: &Sender<Aviso>) -> Result<Captura, Erro> {
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
         let origem = if fonte.e_janela() {
             Origem::Janela(HWND(fonte.numero().unwrap_or(0) as usize as _))
         } else {
             let monitores = monitores();
-            let i = escolher_monitor(&monitores.iter().map(|m| m.1.clone()).collect::<Vec<_>>(), fonte.limites.as_ref());
+            // Acesso remoto: a tela virtual pelo nome; senão pelos limites que o app mandou.
+            let pelo_nome = fonte.monitor.as_ref().and_then(|n| monitores.iter().position(|m| m.2.eq_ignore_ascii_case(n)));
+            let i = pelo_nome.unwrap_or_else(|| escolher_monitor(&monitores.iter().map(|m| m.1.clone()).collect::<Vec<_>>(), fonte.limites.as_ref()));
             Origem::Monitor(monitores.get(i).ok_or("nenhum monitor")?.0)
         };
         if !origem.existe() {
@@ -251,7 +253,7 @@ impl Captura {
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&gpu.d3d, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, tamanho)?;
         let sessao = pool.CreateCaptureSession(&item)?;
         let _ = sessao.SetIsBorderRequired(false);
-        let _ = sessao.SetIsCursorCaptureEnabled(true);
+        let _ = sessao.SetIsCursorCaptureEnabled(cursor);
         // Até 120 quadros/s da captura: limitar ao fps somaria até um intervalo de espera ao atraso (medido no spike).
         let _ = sessao.SetMinUpdateInterval(TimeSpan { Duration: 10_000_000 / 120 });
         let txq = tx.clone();
@@ -271,20 +273,24 @@ impl Drop for Captura {
     }
 }
 
-unsafe fn monitores() -> Vec<(HMONITOR, Monitor)> {
+/// Monitores: identificador, retângulo/escala e nome no Windows ("\\\\.\\DISPLAY1").
+unsafe fn monitores() -> Vec<(HMONITOR, Monitor, String)> {
     unsafe extern "system" fn um(h: HMONITOR, _: HDC, _: *mut RECT, dados: LPARAM) -> BOOL {
-        let lista = &mut *(dados.0 as *mut Vec<(HMONITOR, Monitor)>);
-        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if GetMonitorInfoW(h, &mut info).as_bool() {
+        let lista = &mut *(dados.0 as *mut Vec<(HMONITOR, Monitor, String)>);
+        let mut ex = MONITORINFOEXW::default();
+        ex.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(h, &mut ex as *mut MONITORINFOEXW as *mut MONITORINFO).as_bool() {
+            let info = ex.monitorInfo;
             let r = info.rcMonitor;
             let (mut dx, mut dy) = (96, 96);
             let _ = GetDpiForMonitor(h, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
             let m = Monitor { rect: [r.left, r.top, r.right - r.left, r.bottom - r.top], escala: dx as f64 / 96.0, principal: info.dwFlags & 1 != 0 };
-            lista.push((h, m));
+            let fim = ex.szDevice.iter().position(|&c| c == 0).unwrap_or(ex.szDevice.len());
+            lista.push((h, m, String::from_utf16_lossy(&ex.szDevice[..fim])));
         }
         true.into()
     }
-    let mut lista: Vec<(HMONITOR, Monitor)> = Vec::new();
+    let mut lista: Vec<(HMONITOR, Monitor, String)> = Vec::new();
     let _ = EnumDisplayMonitors(None, None, Some(um), LPARAM(&mut lista as *mut _ as isize));
     lista
 }
@@ -569,7 +575,7 @@ impl Transmissao {
     unsafe fn trocar(&mut self, o: Opcoes) -> Result<(), Erro> {
         self.ger += 1;
         // Sempre abre a captura de novo: o item novo manda logo um quadro, mesmo com a tela parada.
-        match Captura::abrir(&self.gpu, &o.fonte, self.ger, &self.tx) {
+        match Captura::abrir(&self.gpu, &o.fonte, o.cursor, self.ger, &self.tx) {
             Ok(c) => self.captura = Some(c),
             Err(e) => {
                 comum::erro(&format!("não deu para capturar {}: {e}", o.fonte.id), false);

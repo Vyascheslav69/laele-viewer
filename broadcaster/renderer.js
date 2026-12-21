@@ -26,6 +26,8 @@ let audioTime = 0; // amostras (por canal) já enviadas
 let audioConfig;
 let audioInfo = {};
 let startedAt = 0;
+// Acesso remoto em andamento (remote.js): qualidade, monitor da tela virtual e o que fazer ao vivo/em erro.
+let remoteMedia = null;
 
 /* ---------- dados salvos ---------- */
 
@@ -224,7 +226,9 @@ pickBtn.onclick = async () => {
 
 /* ---------- qualidade ---------- */
 
-const quality = () => ({ res: localStorage.getItem('res') ?? '1080', fps: Number(localStorage.getItem('fps') ?? 30) });
+// No acesso remoto (remote.js) quem manda na qualidade é o modo escolhido por quem controla.
+const quality = () => remoteMedia?.quality ?? { res: localStorage.getItem('res') ?? '1080', fps: Number(localStorage.getItem('fps') ?? 30) };
+const bitrateFor = (res, fps) => remoteMedia?.bitrate ?? BITRATE[res] * (fps === 60 ? 1.5 : 1);
 
 function renderQuality() {
   const q = quality();
@@ -293,7 +297,8 @@ function canSend(kind) {
   if (ws?.readyState !== WebSocket.OPEN) return false;
   if (kind !== AUDIO) {
     // Upload engasgado: descarta vídeo (sem acumular atraso) e pede um quadro-chave para recomeçar limpo.
-    if (ws.bufferedAmount > 1_500_000) {
+    // No acesso remoto o limite é bem menor: atraso no controle incomoda mais que um quadro perdido.
+    if (ws.bufferedAmount > (remoteMedia ? 300_000 : 1_500_000)) {
       skipUntilKey = forceKey = true;
       return false;
     }
@@ -323,7 +328,7 @@ async function pickVideoConfig(width, height, res, fps) {
         codec,
         width,
         height,
-        bitrate: BITRATE[res] * (framerate === 60 ? 1.5 : 1),
+        bitrate: bitrateFor(res, framerate),
         framerate,
         latencyMode: 'realtime',
         ...(codec.startsWith('avc1') && { avc: { format: 'annexb' } }),
@@ -340,12 +345,13 @@ function fitSize(w, h, res) {
   return [Math.round((w * scale) / 2) * 2, Math.round((h * scale) / 2) * 2];
 }
 
-async function connect(name) {
+// path: /ws/publish (transmitir) ou /ws/remote/host (acesso remoto, que devolve o código de 9 números).
+async function connect(name, path = '/ws/publish') {
   const { server, password, session } = settings();
   return new Promise((resolve, reject) => {
     let sock;
     try {
-      sock = new WebSocket(server.replace(/^http/, 'ws') + '/ws/publish');
+      sock = new WebSocket(server.replace(/^http/, 'ws') + path);
     } catch {
       return reject(new Error('servidor')); // endereço inválido
     }
@@ -357,7 +363,7 @@ async function connect(name) {
     sock.onmessage = (e) => {
       clearTimeout(timer);
       const msg = JSON.parse(e.data);
-      if (msg.type === 'ok') resolve(Object.assign(sock, { room: msg.room }));
+      if (msg.type === 'ok') resolve(Object.assign(sock, { room: msg.room, code: msg.code }));
       else reject(new Error(msg.code));
     };
   });
@@ -413,7 +419,7 @@ toggleBtn.onclick = () => (ws ? stop() : start());
 const CAPTURE_FPS = navigator.userAgentData?.platform === 'Windows' ? 120 : 0;
 const captureConstraints = () => {
   const { res, fps } = quality();
-  return { frameRate: Math.max(fps, CAPTURE_FPS), width: { max: MAX_WIDTH[res] }, height: { max: Number(res) } };
+  return { frameRate: Math.max(fps, CAPTURE_FPS), width: { max: MAX_WIDTH[res] }, height: { max: Number(res) }, ...(remoteMedia && { cursor: remoteMedia.cursor ? 'always' : 'never' }) };
 };
 
 // Captura a tela/janela escolhida; numa troca ao vivo substitui a anterior.
@@ -428,7 +434,7 @@ async function openSource() {
     old.stop();
   }
   // Se a janela capturada fechar, encerra a transmissão.
-  track.onended = () => stop();
+  track.onended = () => (remoteMedia ? remoteMedia.onFail('a captura da tela parou') : stop());
 
   // Cada quadro novo vai direto para o codificador; com a tela parada o Chrome quase não manda quadros, então o último
   // fica guardado e o relógio de goLive repete.
@@ -506,6 +512,7 @@ async function goLive() {
 }
 
 function showLive(height, fps, wantedFps) {
+  if (remoteMedia) return remoteMedia.onLive(height, fps);
   const parts = [`Ao vivo em ${height}p ${fps} fps.`];
   if (fps < wantedFps) parts.push('Este PC não aguenta 60 fps, então ficou em 30.');
   if (!audioInfo.hasAudio) parts.push('Sem som: no Mac vai só o vídeo.');
@@ -580,7 +587,7 @@ function dropNative(reason) {
 }
 
 // Falha no meio da transmissão: troca para o WebCodecs ao vivo.
-const dropNativeLive = (reason) => dropNative(reason) && ws && liveChange(() => applyVideo(true));
+const dropNativeLive = (reason) => dropNative(reason) && ws && (remoteMedia ? remoteMedia.onNativeLost() : liveChange(() => applyVideo(true)));
 
 // iniciar/trocar com a fonte e a qualidade atuais; true quando chegou a config.
 async function nativeApply() {
@@ -591,7 +598,9 @@ async function nativeApply() {
   const cmd = n.started ? 'trocar' : 'iniciar';
   if (!n.started) n.offset = (performance.now() - startedAt) * 1000;
   n.started = true;
-  n.port.postMessage({ cmd, fonte: { id: selectedId }, res: Number(res), fps, bitrate: BITRATE[res] * (fps === 60 ? 1.5 : 1) });
+  // Acesso remoto: a tela virtual pelo nome do monitor e, no modo normal, sem desenhar o cursor (quem controla vê o dele).
+  const fonte = { id: selectedId, ...(remoteMedia?.monitor && { monitor: remoteMedia.monitor }) };
+  n.port.postMessage({ cmd, fonte, res: Number(res), fps, bitrate: bitrateFor(res, fps), cursor: remoteMedia?.cursor ?? true });
   // O som segue no relógio de goLive enquanto ele não roda.
   clearInterval(pump);
   pump = setInterval(() => audioEncoder && pumpAudio(startedAt), 1000 / 30);
@@ -614,7 +623,7 @@ async function applyVideo(sourceChanged) {
 let changing = Promise.resolve();
 function liveChange(fn) {
   changing = changing.then(async () => {
-    if (app.dataset.state !== 'live') return;
+    if (app.dataset.state !== 'live' && !remoteMedia) return;
     try {
       await fn();
     } catch (err) {
@@ -651,49 +660,60 @@ async function start() {
       setState('error', 'A conexão com o servidor caiu. Tente de novo em instantes.');
     };
 
-    native = await openNative();
-    if (!native) await openSource();
-    if (!ws) return;
-    beep(true);
-    await new Promise((r) => setTimeout(r, 300)); // o bipe termina antes de a captura de som começar
-
-    // No Mac não há captura de som: a transmissão vai só com vídeo (a config sai sem "audio").
-    const { audio: hasAudio } = await window.capture.startAudio();
-    audioInfo = { hasAudio };
-    audioConfig = undefined;
-    if (hasAudio) {
-      audioEncoder = new AudioEncoder({
-        output: (chunk) => sendChunk(AUDIO, chunk),
-        error: (e) => fail(`erro no áudio: ${e.message}`),
-      });
-      audioConfig = { codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: 128_000 };
-      audioEncoder.configure(audioConfig);
-    }
-
-    audioQueue = [];
-    audioTime = 0;
-    startedAt = performance.now();
-    await applyVideo(false);
+    await startMedia(true);
   } catch (err) {
     const msg = err.message;
     log('erro', 'falha ao iniciar a transmissão:', err.stack ?? msg);
     stop();
-    if (msg === 'senha') return showSetup('Senha errada. Confira com quem cuida do servidor.');
-    if (msg === 'bloqueado') return showSetup('Muitas senhas erradas seguidas. Espere 10 minutos e tente de novo.');
-    if (msg === 'limite') return setState('error', 'Muitas tentativas de transmitir seguidas. Espere alguns minutos e tente de novo.');
-    if (msg === 'conta') return setState('error', 'Sua conta já está transmitindo em outro lugar. Pare aquela transmissão e tente de novo.');
-    if (msg === 'nome') {
-      const who = settings().session ? me?.name ?? 'você' : name;
-      return setState('error', `Já tem alguém transmitindo como ${who}.${settings().session ? '' : ' Troque seu nome em "Alterar servidor ou senha".'}`);
-    }
-    if (msg === 'sessao') {
-      localStorage.removeItem('session');
-      return showSetup('Este servidor pede a conta do Discord vinculada.');
-    }
-    if (msg === 'discord') return setState('error', 'Sua conta do Discord não está em nenhum servidor do bot (ou o bot está fora do ar).');
-    if (msg === 'servidor') return setState('error', SERVER_DOWN);
-    setState('error', `Não deu para transmitir: ${msg}`);
+    startError(msg, name);
   }
+}
+
+// Captura, codificação e som indo para `ws` (a transmissão ou, no acesso remoto, quem controla).
+async function startMedia(withBeep) {
+  native = await openNative();
+  if (!native) await openSource();
+  if (!ws) return;
+  if (withBeep) {
+    beep(true);
+    await new Promise((r) => setTimeout(r, 300)); // o bipe termina antes de a captura de som começar
+  }
+  // No Mac não há captura de som: a transmissão vai só com vídeo (a config sai sem "audio").
+  const { audio: hasAudio } = await window.capture.startAudio();
+  audioInfo = { hasAudio };
+  audioConfig = undefined;
+  if (hasAudio) {
+    audioEncoder = new AudioEncoder({
+      output: (chunk) => sendChunk(AUDIO, chunk),
+      error: (e) => fail(`erro no áudio: ${e.message}`),
+    });
+    audioConfig = { codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: 128_000 };
+    audioEncoder.configure(audioConfig);
+  }
+
+  audioQueue = [];
+  audioTime = 0;
+  startedAt = performance.now();
+  await applyVideo(false);
+}
+
+// Mensagem para os erros ao conectar no relay (transmitir ou acesso remoto).
+function startError(msg, name) {
+  if (msg === 'senha') return showSetup('Senha errada. Confira com quem cuida do servidor.');
+  if (msg === 'bloqueado') return showSetup('Muitas senhas erradas seguidas. Espere 10 minutos e tente de novo.');
+  if (msg === 'limite') return setState('error', 'Muitas tentativas de transmitir seguidas. Espere alguns minutos e tente de novo.');
+  if (msg === 'conta') return setState('error', 'Sua conta já está transmitindo em outro lugar. Pare aquela transmissão e tente de novo.');
+  if (msg === 'nome') {
+    const who = settings().session ? me?.name ?? 'você' : name;
+    return setState('error', `Já tem alguém transmitindo como ${who}.${settings().session ? '' : ' Troque seu nome em "Alterar servidor ou senha".'}`);
+  }
+  if (msg === 'sessao') {
+    localStorage.removeItem('session');
+    return showSetup('Este servidor pede a conta do Discord vinculada.');
+  }
+  if (msg === 'discord') return setState('error', 'Sua conta do Discord não está em nenhum servidor do bot (ou o bot está fora do ar).');
+  if (msg === 'servidor') return setState('error', SERVER_DOWN);
+  setState('error', `Não deu para transmitir: ${msg}`);
 }
 
 $('room-code').onclick = async () => {
@@ -712,6 +732,7 @@ function showViewers(n) {
 }
 
 function fail(text) {
+  if (remoteMedia) return remoteMedia.onFail(text);
   stop();
   setState('error', `Não deu para transmitir: ${text}`);
 }
@@ -720,6 +741,12 @@ function stop() {
   const sock = ws;
   ws = null;
   sock?.close();
+  stopMedia();
+  setState('idle', 'Transmissão encerrada');
+}
+
+// Para captura, codificadores e som (a conexão fica com quem chamou).
+function stopMedia() {
   dropNative('transmissão parou');
   window.capture.stopAudio();
   clearInterval(pump);
@@ -733,7 +760,6 @@ function stop() {
   captured = null;
   skipUntilKey = forceKey = false;
   avoidH264 = false;
-  setState('idle', 'Transmissão encerrada');
 }
 
 /* ---------- barra da janela, versão e atualização ---------- */
@@ -777,8 +803,8 @@ document.addEventListener('keydown', (e) => {
 });
 
 updateBtn.onclick = async () => {
-  // O app fecha para o instalador rodar: a transmissão cairia.
-  if (ws) return (updateStatus.textContent = 'Pare a transmissão antes de atualizar.');
+  // O app fecha para o instalador rodar: a transmissão (ou o acesso remoto) cairia.
+  if (ws || remoteOn()) return (updateStatus.textContent = 'Pare a transmissão e o acesso remoto antes de atualizar.');
   updateBtn.disabled = true;
   updateStatus.textContent = 'Baixando…';
   try {
