@@ -174,6 +174,24 @@ assert.equal((await publisher('julia')).reply.type, 'ok');
   // não aparece na lista de transmissões
   const { streams: all } = await (await fetch(`http://127.0.0.1:${server.address().port}/streams`)).json();
   assert.ok(!all.some((s) => s.name === 'Rita'));
+  // código fixo: o laele viewer pede o dele; ocupado, sorteia outro
+  {
+    const fixo = new WebSocket(`${base}/ws/remote/host`);
+    await once(fixo, 'open');
+    fixo.send(JSON.stringify({ name: 'Fixo', password: 'segredo', code: '123 456 789' }));
+    assert.equal((await nextMsg(fixo)).code, '123456789');
+    const outro = new WebSocket(`${base}/ws/remote/host`);
+    await once(outro, 'open');
+    outro.send(JSON.stringify({ name: 'Outro', password: 'segredo', code: '123456789' }));
+    const dele = (await nextMsg(outro)).code;
+    assert.match(dele, /^\d{9}$/);
+    assert.notEqual(dele, '123456789');
+    outro.send(JSON.stringify({ type: 'novo-codigo', code: '987654321' }));
+    assert.deepEqual(await nextMsg(outro), { type: 'codigo', code: '987654321' });
+    fixo.close();
+    outro.close();
+    await new Promise((r) => setTimeout(r, 50));
+  }
   // o mesmo nome não liga dois acessos remotos
   {
     const again = new WebSocket(`${base}/ws/remote/host`);

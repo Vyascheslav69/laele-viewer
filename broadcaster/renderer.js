@@ -346,7 +346,7 @@ function fitSize(w, h, res) {
 }
 
 // path: /ws/publish (transmitir) ou /ws/remote/host (acesso remoto, que devolve o código de 9 números).
-async function connect(name, path = '/ws/publish') {
+async function connect(name, path = '/ws/publish', extra = {}) {
   const { server, password, session } = settings();
   return new Promise((resolve, reject) => {
     let sock;
@@ -358,7 +358,7 @@ async function connect(name, path = '/ws/publish') {
     sock.binaryType = 'arraybuffer';
     const timer = setTimeout(() => (sock.close(), reject(new Error('servidor'))), 8000);
     // Com a conta vinculada o relay tira o nome e a call da sessão (e o bot sempre avisa na call).
-    sock.onopen = () => sock.send(JSON.stringify(session ? { session, password } : { name, password }));
+    sock.onopen = () => sock.send(JSON.stringify({ ...(session ? { session, password } : { name, password }), ...extra }));
     sock.onerror = () => (clearTimeout(timer), reject(new Error('servidor')));
     sock.onmessage = (e) => {
       clearTimeout(timer);

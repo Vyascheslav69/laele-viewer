@@ -182,6 +182,7 @@ Use o seu PC de qualquer navegador, fora de casa, sem instalar nada no outro com
 - **Jogos:** aparece um controle de Xbox na tela (analógicos, direcional, ABXY, gatilhos). O botão de controle na barra esconde ele; aí a tela vira touchpad. Um controle de verdade ligado no celular também funciona.
 
 Detalhes:
+- **Código fixo:** com a chave ligada, o código fica o mesmo sempre que o acesso remoto liga, mesmo depois de reiniciar o PC. **Novo código** troca ele (e o novo vira o fixo).
 - Só uma pessoa por vez. **Novo código** derruba quem está conectado; **Desligar acesso remoto** encerra tudo. Errar a senha 10 vezes bloqueia o IP por um tempo.
 - Ligar o acesso remoto para a transmissão para o Discord, se houver uma.
 - **Windows:** na primeira vez, o app oferece instalar dois drivers (pede administrador):

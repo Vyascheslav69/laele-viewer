@@ -31,6 +31,21 @@ function setRemote(state, text) {
   $('remote-new').disabled = !remoteSock;
 }
 
+// Código fixo: guardado neste PC e pedido ao servidor toda vez que o acesso remoto liga (Novo código troca ele).
+const fixedCode = () => localStorage.getItem('codigo-fixo');
+const rollFixed = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000_000).padStart(9, '0');
+function syncFixed() {
+  const on = !!fixedCode();
+  $('remote-fixed').checked = on;
+  $('remote-code-note').textContent = on ? 'Ele fica o mesmo sempre que o acesso remoto liga.' : 'Ele muda toda vez que o acesso remoto liga.';
+}
+$('remote-fixed').onchange = () => {
+  if ($('remote-fixed').checked) localStorage.setItem('codigo-fixo', remoteCode || rollFixed());
+  else localStorage.removeItem('codigo-fixo');
+  syncFixed();
+};
+syncFixed();
+
 const showCode = (code) => ($('remote-code').textContent = code ? code.replace(/(\d{3})(?=\d)/g, '$1 ') : '--- --- ---');
 const accessUrl = () => `${settings().server}/acesso`;
 
@@ -67,7 +82,7 @@ remoteBtn.onclick = () => {
   remoteDisable();
 };
 $('remote-off').onclick = () => remoteDisable();
-$('remote-new').onclick = () => remoteSock?.readyState === WebSocket.OPEN && remoteSock.send(JSON.stringify({ type: 'novo-codigo' }));
+$('remote-new').onclick = () => remoteSock?.readyState === WebSocket.OPEN && remoteSock.send(JSON.stringify({ type: 'novo-codigo', ...(fixedCode() && { code: rollFixed() }) }));
 
 async function copyText(el, text) {
   const shown = el.textContent;
@@ -131,7 +146,7 @@ async function remoteConnect() {
   remoteRetry = null;
   let sock;
   try {
-    sock = await connect(settings().name, '/ws/remote/host');
+    sock = await connect(settings().name, '/ws/remote/host', fixedCode() ? { code: fixedCode() } : {});
   } catch (err) {
     const msg = err.message;
     log('erro', 'acesso remoto: não conectou ao servidor:', msg);
@@ -155,6 +170,11 @@ async function remoteConnect() {
   if (remoteBtn.getAttribute('aria-pressed') !== 'true') return sock.close(); // desligou enquanto conectava
   remoteSock = sock;
   remoteCode = sock.code;
+  if (fixedCode() && fixedCode() !== remoteCode) {
+    // outro PC já usava esse código (raríssimo): este vira o fixo
+    log('aviso', 'acesso remoto: código fixo ocupado, trocado por outro');
+    localStorage.setItem('codigo-fixo', remoteCode);
+  }
   showCode(remoteCode);
   setRemote('waiting', 'Esperando alguém conectar…');
   sock.onmessage = (e) => onRemoteMessage(e.data);
@@ -164,7 +184,7 @@ async function remoteConnect() {
     remoteSock = null;
     remoteDo(remoteEnd);
     showCode('');
-    setRemote('error', 'A conexão com o servidor caiu. Tentando de novo (o código vai mudar)…');
+    setRemote('error', `A conexão com o servidor caiu. Tentando de novo${fixedCode() ? '…' : ' (o código vai mudar)…'}`);
     remoteRetry = setTimeout(remoteConnect, 3000);
   };
 }
@@ -206,6 +226,7 @@ function onRemoteMessage(data) {
   if (msg.type === 'tela') return remoteDo(() => remoteResize(msg));
   if (msg.type === 'codigo') {
     remoteCode = msg.code;
+    if (fixedCode()) localStorage.setItem('codigo-fixo', remoteCode);
     showCode(remoteCode);
   }
 }

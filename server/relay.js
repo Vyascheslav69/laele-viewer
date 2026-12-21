@@ -494,8 +494,10 @@ function onRemoteHost(ws, ip) {
   let remote = null;
   const helloTimer = setTimeout(() => ws.close(4001, 'sem hello'), 5000);
   let helloSeen = false;
-  const freshCode = () => {
-    do code = newRemoteCode(); while (remotes.has(code));
+  // Código fixo: o laele viewer pede o dele (9 números, sorteados lá). Ocupado por outro PC: sorteia outro.
+  const freshCode = (wanted) => {
+    code = normRemoteCode(wanted);
+    if (!code || remotes.has(code)) do code = newRemoteCode(); while (remotes.has(code));
     remotes.set(code, remote);
     return code;
   };
@@ -517,7 +519,7 @@ function onRemoteHost(ws, ip) {
         return send(ws, { type: 'error', code: 'conta' }), ws.close(4009, 'acesso remoto já ligado');
       }
       remote = { name: who.name, owner: who.owner, host: ws, client: null, config: null };
-      freshCode();
+      freshCode(hello.code);
       console.log(`+ ${who.name} ligou o acesso remoto`);
       return send(ws, { type: 'ok', code });
     }
@@ -544,7 +546,7 @@ function onRemoteHost(ws, ip) {
     if (msg?.type === 'novo-codigo') {
       remotes.delete(code);
       remote.client?.close(4001, 'código trocado');
-      return send(ws, { type: 'codigo', code: freshCode() });
+      return send(ws, { type: 'codigo', code: freshCode(msg.code) });
     }
     if (msg?.type === 'aviso' && remote.client) remote.client.send(String(data));
   });

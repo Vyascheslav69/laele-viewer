@@ -114,7 +114,12 @@
       <section class="remote-code-box">
         <span class="remote-label">Código de acesso</span>
         <button id="remote-code" class="remote-code" type="button" title="Copiar o código">--- --- ---</button>
-        <p class="hint">Em outro computador, abra <button id="remote-link" class="link" type="button" title="Copiar o endereço"></button> e digite o código. Ele muda toda vez que o acesso remoto liga.</p>
+        <p class="hint">Em outro computador, abra <button id="remote-link" class="link" type="button" title="Copiar o endereço"></button> e digite o código. <span id="remote-code-note">Ele muda toda vez que o acesso remoto liga.</span></p>
+        <label class="switch">
+          <input id="remote-fixed" type="checkbox" role="switch" />
+          <span class="switch-track" aria-hidden="true"></span>
+          <span>Código fixo</span>
+        </label>
       </section>
 
       <section id="remote-session" class="remote-session" hidden>
