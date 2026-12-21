@@ -54,8 +54,10 @@ if (new URLSearchParams(location.search).has('frame_id')) {
 }
 // Janelinha, quadrado da grade ou atividade pequena (nem sempre o Discord avisa o modo): só o vídeo, sem nada por cima.
 let compactMode = false;
+// No celular a tela é pequena de verdade, não é janelinha: só o aviso do Discord (compactMode) conta.
+const touchScreen = matchMedia('(hover: none) and (pointer: coarse)').matches;
 function updateCompact() {
-  document.body.classList.toggle('compact', compactMode || innerWidth < 520 || innerHeight < 340);
+  document.body.classList.toggle('compact', compactMode || (!touchScreen && (innerWidth < 520 || innerHeight < 340)));
 }
 updateCompact();
 addEventListener('resize', () => {

@@ -171,6 +171,7 @@ impl Remoto {
                 self.controles.atualizar(i, &pad);
             }
             Evento::ControleSaiu { i } => self.controles.tirar(i),
+            Evento::Texto { s } => digitar(&s),
             Evento::Solta => self.soltar(),
         }
     }
@@ -193,6 +194,18 @@ impl Remoto {
 }
 
 /* ---------- mouse e teclado ---------- */
+
+/// Cada caractere como Unicode (KEYEVENTF_UNICODE): sai igual em qualquer layout de teclado do PC.
+unsafe fn digitar(s: &str) {
+    let mut eventos = Vec::new();
+    for u in s.encode_utf16() {
+        for solta in [false, true] {
+            let flags = if solta { KEYEVENTF_UNICODE | KEYEVENTF_KEYUP } else { KEYEVENTF_UNICODE };
+            eventos.push(INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0), wScan: u, dwFlags: flags, time: 0, dwExtraInfo: 0 } } });
+        }
+    }
+    SendInput(&eventos, std::mem::size_of::<INPUT>() as i32);
+}
 
 unsafe fn mouse(dx: i32, dy: i32, dados: i32, flags: MOUSE_EVENT_FLAGS) {
     let i = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dx, dy, mouseData: dados as u32, dwFlags: flags, time: 0, dwExtraInfo: 0 } } };

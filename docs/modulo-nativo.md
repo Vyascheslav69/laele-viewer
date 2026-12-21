@@ -97,4 +97,5 @@ site, abaixo) e `{"cmd":"parar"}`.
 
 **Entrada** (`activity/acesso.js`): `m` x,y de 0 a 1 (mouse absoluto), `r` x,y (relativo, modo jogos),
 `b` b=0..4 d (botões), `w` x,y em 1/120 (roda), `k` c=`KeyboardEvent.code` d (teclado por scancode, ABNT2 incluso),
-`g` i b lx ly rx ry lt rt (controle XInput pelo ViGEmBus), `g-` i (controle desconectado), `solta` (solta tudo).
+`g` i b lx ly rx ry lt rt (controle XInput pelo ViGEmBus), `g-` i (controle desconectado), `txt` s (texto do teclado do celular, até 64 caracteres, digitado como Unicode),
+`solta` (solta tudo).

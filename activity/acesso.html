@@ -2,7 +2,7 @@
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>Acesso remoto · laele viewer</title>
     <link rel="stylesheet" href="/acesso.css" />
   </head>
@@ -10,7 +10,7 @@
     <!-- Digitar o código que o laele viewer mostra no PC e escolher o modo. -->
     <form id="entrar" class="card" autocomplete="off">
       <header>
-        <a class="back" href="/">← Voltar às transmissões</a>
+        <a class="voltar" href="/">← Voltar às transmissões</a>
         <h1>Acesso remoto</h1>
         <p class="hint">Digite o código de 9 números que aparece no laele viewer do PC.</p>
       </header>
@@ -27,7 +27,7 @@
           <span class="mode-body">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9h4M8 7v4M15 10h.01M18 8h.01" /><path d="M7 4h10a5 5 0 0 1 5 5v4.5a3.5 3.5 0 0 1-6.2 2.2L14.5 14h-5l-1.3 1.7A3.5 3.5 0 0 1 2 13.5V9a5 5 0 0 1 5-5z" /></svg>
             <strong>Jogos</strong>
-            <small>60 fps e menos atraso. O mouse fica preso na tela e o controle funciona.</small>
+            <small data-touch="60 fps e menos atraso. Controle de videogame na tela (ou ligado no celular).">60 fps e menos atraso. O mouse fica preso na tela e o controle funciona.</small>
           </span>
         </label>
         <label class="mode">
@@ -35,7 +35,7 @@
           <span class="mode-body">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></svg>
             <strong>Uso normal</strong>
-            <small>Imagem mais nítida, na medida da janela. O mouse anda livre, como no PC.</small>
+            <small data-touch="Imagem mais nítida. A tela vira um touchpad, com teclado do celular.">Imagem mais nítida, na medida da janela. O mouse anda livre, como no PC.</small>
           </span>
         </label>
       </fieldset>
@@ -54,9 +54,62 @@
         <button id="again" class="primary" type="button" hidden>Conectar de novo</button>
       </div>
       <p id="lock-hint" class="lock-hint" hidden>Clique na tela para controlar. <kbd>Esc</kbd> solta o mouse.</p>
+
+      <!-- Celular e tablet: ponteiro desenhado aqui (touchpad), teclado do aparelho, controle na tela. -->
+      <div id="cursor" class="cursor" hidden></div>
+      <div id="touch-help" class="touch-help" hidden>
+        <p><strong>Arraste</strong> para mover o mouse · <strong>toque</strong> para clicar</p>
+        <p><strong>Dois dedos:</strong> rolar, ou toque para o botão direito</p>
+        <p><strong>Toque duas vezes e arraste</strong> para arrastar</p>
+      </div>
+      <p class="rotate-hint">Gire o celular para ver maior.</p>
+      <textarea id="kbd-input" class="kbd-input" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="enter" aria-label="Teclado"></textarea>
+      <div id="keys" class="keys" hidden>
+        <button type="button" data-code="Escape">Esc</button>
+        <button type="button" data-code="Tab">Tab</button>
+        <button type="button" data-mod="ControlLeft" aria-pressed="false">Ctrl</button>
+        <button type="button" data-mod="AltLeft" aria-pressed="false">Alt</button>
+        <button type="button" data-mod="ShiftLeft" aria-pressed="false">Shift</button>
+        <button type="button" data-code="MetaLeft">Win</button>
+        <button type="button" data-code="ArrowLeft" aria-label="Seta para a esquerda">←</button>
+        <button type="button" data-code="ArrowUp" aria-label="Seta para cima">↑</button>
+        <button type="button" data-code="ArrowDown" aria-label="Seta para baixo">↓</button>
+        <button type="button" data-code="ArrowRight" aria-label="Seta para a direita">→</button>
+        <button type="button" data-code="Delete">Del</button>
+        <button type="button" data-code="F11">F11</button>
+      </div>
+      <div id="pad" class="pad" hidden>
+        <button type="button" class="pb sh lt" data-t="lt">LT</button>
+        <button type="button" class="pb sh lb" data-b="256">LB</button>
+        <button type="button" class="pb sh rb" data-b="512">RB</button>
+        <button type="button" class="pb sh rt" data-t="rt">RT</button>
+        <div class="stick ls" data-s="l" data-b3="64"><span class="knob"></span></div>
+        <div class="stick rs" data-s="r" data-b3="128"><span class="knob"></span></div>
+        <div class="dpad">
+          <button type="button" class="pb up" data-b="1" aria-label="Cima"></button>
+          <button type="button" class="pb left" data-b="4" aria-label="Esquerda"></button>
+          <button type="button" class="pb right" data-b="8" aria-label="Direita"></button>
+          <button type="button" class="pb down" data-b="2" aria-label="Baixo"></button>
+        </div>
+        <div class="abxy">
+          <button type="button" class="pb y" data-b="32768">Y</button>
+          <button type="button" class="pb x" data-b="16384">X</button>
+          <button type="button" class="pb b" data-b="8192">B</button>
+          <button type="button" class="pb a" data-b="4096">A</button>
+        </div>
+        <button type="button" class="pb mid back" data-b="32" aria-label="Back">⧉</button>
+        <button type="button" class="pb mid start" data-b="16" aria-label="Start">≡</button>
+      </div>
+      <button id="handle" class="handle" type="button" aria-label="Mostrar a barra"></button>
       <nav id="bar">
         <span class="who"><span class="dot" aria-hidden="true"></span><span id="who"></span></span>
         <span id="stats" class="stats"></span>
+        <button id="kbd" class="icon touch-only" type="button" aria-label="Teclado" title="Teclado">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2" /><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" /></svg>
+        </button>
+        <button id="pad-btn" class="icon touch-only" type="button" aria-label="Controle na tela" title="Controle na tela" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9h4M8 7v4M15 10h.01M18 8h.01" /><path d="M7 4h10a5 5 0 0 1 5 5v4.5a3.5 3.5 0 0 1-6.2 2.2L14.5 14h-5l-1.3 1.7A3.5 3.5 0 0 1 2 13.5V9a5 5 0 0 1 5-5z" /></svg>
+        </button>
         <button id="sound" class="icon" type="button" aria-label="Ativar som" title="Som">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" /><path class="waves" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" /><path class="cross" d="M16 9l6 6M22 9l-6 6" /></svg>
         </button>

@@ -461,6 +461,14 @@ body.compact .notice .title { font-size: 13px; }
 body.compact .badge { width: 40px; height: 40px; margin-bottom: 6px; font-size: 16px; }
 body.compact .signal { display: none; }
 
+/* Celular em pé: barra mais justa (o código da sala encolhe, os nomes rolam de lado). */
+@media (max-width: 560px) {
+  #dock { gap: 8px; padding: 12px 12px 22px; padding-top: max(12px, env(safe-area-inset-top)); }
+  #room-code { width: 122px; padding: 0 10px; }
+  #room-code::placeholder { font-size: 12.5px; }
+  #layout button { width: 36px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

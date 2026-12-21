@@ -40,6 +40,9 @@ pub enum Evento {
     Controle { i: u8, b: u16, lx: i16, ly: i16, rx: i16, ry: i16, lt: u8, rt: u8 },
     #[serde(rename = "g-")]
     ControleSaiu { i: u8 },
+    /// Texto do teclado do celular (letras com acento, emoji), digitado no PC como caracteres, sem depender do layout.
+    #[serde(rename = "txt")]
+    Texto { s: String },
     #[serde(rename = "solta")]
     Solta,
 }
@@ -55,6 +58,7 @@ impl Evento {
             Evento::Rodinha { x, y } => x.abs() <= 12_000 && y.abs() <= 12_000,
             Evento::Tecla { c, d } => *d <= 1 && tecla(c).is_some(),
             Evento::Controle { i, .. } | Evento::ControleSaiu { i } => *i <= 3,
+            Evento::Texto { s } => !s.is_empty() && s.chars().count() <= 64 && !s.chars().any(char::is_control),
             Evento::Solta => true,
         };
         ok.then_some(e)
@@ -221,6 +225,10 @@ mod testes {
     fn eventos() {
         assert_eq!(Evento::ler(json!({ "t": "m", "x": 0.5, "y": 1 })), Some(Evento::Mover { x: 0.5, y: 1.0 }));
         assert_eq!(Evento::ler(json!({ "t": "m", "x": 1.5, "y": 0 })), None);
+        assert_eq!(Evento::ler(json!({ "t": "txt", "s": "ação 😀" })), Some(Evento::Texto { s: "ação 😀".into() }));
+        assert_eq!(Evento::ler(json!({ "t": "txt", "s": "a\nb" })), None);
+        assert_eq!(Evento::ler(json!({ "t": "txt", "s": "" })), None);
+        assert_eq!(Evento::ler(json!({ "t": "txt", "s": "x".repeat(65) })), None);
         assert_eq!(Evento::ler(json!({ "t": "r", "x": -3, "y": 7 })), Some(Evento::Andar { x: -3, y: 7 }));
         assert_eq!(Evento::ler(json!({ "t": "r", "x": 99999, "y": 0 })), None);
         assert_eq!(Evento::ler(json!({ "t": "b", "b": 2, "d": 1 })), Some(Evento::Botao { b: 2, d: 1 }));

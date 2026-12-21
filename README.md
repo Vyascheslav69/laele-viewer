@@ -177,6 +177,10 @@ Use o seu PC de qualquer navegador, fora de casa, sem instalar nada no outro com
    - **Jogos:** 60 fps, mais bitrate e o mouse preso na tela (movimento cru, como num jogo). Controles de Xbox e PlayStation ligados no navegador viram um controle de Xbox no PC. Esc solta o mouse.
    - **Uso normal:** 30 fps, imagem mais nítida para texto, o mouse é o seu de sempre e a tela segue o tamanho da janela do navegador.
 
+**No celular ou tablet** (deitado fica melhor):
+- **Uso normal:** a tela vira um touchpad. Arraste para mover o mouse, toque para clicar, toque com dois dedos para o botão direito, arraste com dois dedos para rolar, e toque duas vezes e arraste para arrastar. O botão de teclado abre o teclado do celular, com uma fileira de Esc, Tab, Ctrl, Alt, Shift, Win e setas.
+- **Jogos:** aparece um controle de Xbox na tela (analógicos, direcional, ABXY, gatilhos). O botão de controle na barra esconde ele; aí a tela vira touchpad. Um controle de verdade ligado no celular também funciona.
+
 Detalhes:
 - Só uma pessoa por vez. **Novo código** derruba quem está conectado; **Desligar acesso remoto** encerra tudo. Errar a senha 10 vezes bloqueia o IP por um tempo.
 - Ligar o acesso remoto para a transmissão para o Discord, se houver uma.

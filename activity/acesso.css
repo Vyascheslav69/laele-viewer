@@ -14,7 +14,8 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 
-html, body { margin: 0; height: 100%; color: var(--lilac); }
+html { height: 100%; }
+body { margin: 0; min-height: 100%; color: var(--lilac); }
 body {
   display: grid;
   place-items: center;
@@ -78,7 +79,20 @@ h1 { margin: 0; font: 600 26px/1.2 'Unbounded Variable', system-ui, sans-serif; 
 .mode-body small { color: var(--haze); font-size: 12.5px; line-height: 1.4; }
 .mode input:checked + .mode-body { background: rgb(139 92 246 / 0.16); box-shadow: inset 0 0 0 2px var(--orchid); }
 .mode input:focus-visible + .mode-body { outline: 2px solid var(--lilac); outline-offset: 2px; }
-@media (max-width: 420px) { .modes { grid-template-columns: 1fr; } }
+@media (max-width: 420px) {
+  .modes { grid-template-columns: 1fr; }
+  .code-field input { font-size: 25px; letter-spacing: 0.08em; padding: 14px 8px; }
+}
+/* Celular deitado: pouca altura, o cartão fica mais baixo e rola se precisar. */
+@media (max-height: 520px) {
+  body { padding: 12px 0; }
+  .card { gap: 14px; padding: 18px 22px; }
+  h1 { font-size: 21px; }
+  .voltar { margin-bottom: 6px; }
+  .code-field input { padding: 10px 14px; font-size: 26px; }
+  .mode-body { padding: 10px 12px; }
+  .primary { padding: 11px 16px; }
+}
 
 .error { margin: 0; min-height: 1.5em; color: #ff9ec0; }
 .primary {
@@ -167,7 +181,7 @@ kbd { padding: 1px 6px; border-radius: 6px; background: var(--plum-2); box-shado
 #sessao.idle #bar, #sessao.locked #bar { opacity: 0; transform: translate(-50%, -8px); pointer-events: none; }
 .who { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .who .dot { width: 8px; height: 8px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 10px #4ade80; }
-.stats { padding: 0 6px; color: var(--haze); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.stats { white-space: nowrap; padding: 0 6px; color: var(--haze); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .icon {
   display: grid;
   place-items: center;
@@ -188,5 +202,193 @@ kbd { padding: 1px 6px; border-radius: 6px; background: var(--plum-2); box-shado
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
 
-.back { display: inline-block; margin-bottom: 14px; color: var(--haze); font-size: 14px; text-decoration: none; }
-.back:hover { color: var(--lilac); }
+.voltar { display: inline-block; margin-bottom: 14px; color: var(--haze); font-size: 14px; text-decoration: none; }
+.voltar:hover { color: var(--lilac); }
+
+/* ---------- celular e tablet ---------- */
+
+html:not(.touch) .touch-only { display: none; }
+.cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 18px;
+  height: 18px;
+  margin: -1px 0 0 -1px;
+  pointer-events: none;
+  /* setinha branca com borda escura, a ponta no ponto exato */
+  background: no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M1 1v14l4-4 3 6 2.5-1-3-6H13z' fill='%23fff' stroke='%23000' stroke-width='1.2' stroke-linejoin='round'/%3E%3C/svg%3E");
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.5));
+}
+.touch-help {
+  position: absolute;
+  left: 50%;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  display: grid;
+  gap: 2px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 12px 18px;
+  border-radius: 16px;
+  transform: translateX(-50%);
+  background: rgb(18 8 31 / 0.92);
+  box-shadow: 0 0 0 1px var(--line);
+  font-size: 13.5px;
+  text-align: center;
+  pointer-events: none;
+}
+.touch-help p { margin: 0; color: var(--haze); }
+.touch-help strong { color: var(--lilac); font-weight: 600; }
+
+.rotate-hint { display: none; }
+@media (orientation: portrait) {
+  .touch #sessao .rotate-hint {
+    display: block;
+    position: absolute;
+    left: 50%;
+    bottom: max(24px, env(safe-area-inset-bottom));
+    margin: 0;
+    padding: 8px 14px;
+    border-radius: 999px;
+    transform: translateX(-50%);
+    background: rgb(18 8 31 / 0.9);
+    color: var(--haze);
+    font-size: 13px;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+}
+
+/* Campo do teclado: fora da tela, mas focável (o teclado do aparelho abre por ele). 16px: o iPhone não dá zoom. */
+.kbd-input {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  font-size: 16px;
+  resize: none;
+  pointer-events: none;
+}
+.keys {
+  position: fixed;
+  z-index: 3;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgb(18 8 31 / 0.94);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.keys button {
+  flex: none;
+  min-width: 46px;
+  height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--plum-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-weight: 600;
+  font-size: 14px;
+  touch-action: manipulation;
+}
+.keys button:active, .keys button[aria-pressed='true'] { background: var(--violet); color: var(--lilac); }
+.icon[aria-pressed='true'] { background: rgb(139 92 246 / 0.28); color: var(--orchid); }
+
+/* Puxador: com a barra escondida, um toque no topo traz ela de volta. */
+.handle {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 120px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  transform: translateX(-50%);
+  background: none;
+  display: none;
+}
+.handle::before { content: ''; display: block; width: 44px; height: 5px; margin: 8px auto 0; border-radius: 3px; background: rgb(237 228 255 / 0.35); }
+.touch #sessao.idle .handle { display: block; }
+
+/* No celular a barra fica mais enxuta. */
+@media (max-width: 700px) {
+  #bar { gap: 2px; padding: 4px 4px 4px 12px; top: max(8px, env(safe-area-inset-top)); }
+  .stats { display: none; }
+  .who { max-width: 30vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+}
+
+/* Controle na tela: medidas em vmin para caber em qualquer celular deitado. */
+.pad { position: absolute; inset: 0; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.pad > *, .dpad .pb, .abxy .pb { pointer-events: auto; touch-action: none; }
+.dpad, .abxy { pointer-events: none !important; }
+.pb {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(237 228 255 / 0.14);
+  box-shadow: inset 0 0 0 1.5px rgb(237 228 255 / 0.28);
+  color: rgb(237 228 255 / 0.85);
+  font: 600 clamp(13px, 4vmin, 20px) 'Unbounded Variable', system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.08s, transform 0.08s;
+}
+.pb.on { background: rgb(192 132 252 / 0.55); transform: scale(0.94); }
+.sh { width: 17vmin; height: 10vmin; border-radius: 3vmin; font-size: clamp(12px, 3.4vmin, 17px); }
+.lt { left: max(14px, env(safe-area-inset-left)); top: 3vmin; }
+.lb { left: calc(max(14px, env(safe-area-inset-left)) + 19vmin); top: 3vmin; }
+.rb { right: calc(max(14px, env(safe-area-inset-right)) + 19vmin); top: 3vmin; }
+.rt { right: max(14px, env(safe-area-inset-right)); top: 3vmin; }
+
+.stick {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 30vmin;
+  height: 30vmin;
+  border-radius: 50%;
+  background: rgb(237 228 255 / 0.08);
+  box-shadow: inset 0 0 0 1.5px rgb(237 228 255 / 0.22);
+}
+.knob { width: 13vmin; height: 13vmin; border-radius: 50%; background: rgb(237 228 255 / 0.32); box-shadow: 0 2px 10px rgb(0 0 0 / 0.4); pointer-events: none; }
+.stick.on .knob { background: rgb(192 132 252 / 0.7); }
+.ls { left: calc(max(14px, env(safe-area-inset-left)) + 6vmin); top: 22vmin; }
+.rs { right: calc(max(14px, env(safe-area-inset-right)) + 36vmin); bottom: 5vmin; }
+
+.dpad { position: absolute; left: calc(max(14px, env(safe-area-inset-left)) + 38vmin); bottom: 4vmin; width: 27vmin; height: 27vmin; }
+.dpad .pb { width: 9vmin; height: 9vmin; border-radius: 2vmin; }
+.dpad .up { left: 9vmin; top: 0; }
+.dpad .down { left: 9vmin; bottom: 0; }
+.dpad .left { left: 0; top: 9vmin; }
+.dpad .right { right: 0; top: 9vmin; }
+
+.abxy { position: absolute; right: max(14px, env(safe-area-inset-right)); top: 24vmin; width: 33vmin; height: 33vmin; }
+.abxy .pb { width: 12vmin; height: 12vmin; }
+.abxy .y { left: 10.5vmin; top: 0; color: #fde68a; }
+.abxy .a { left: 10.5vmin; bottom: 0; color: #86efac; }
+.abxy .x { left: 0; top: 10.5vmin; color: #93c5fd; }
+.abxy .b { right: 0; top: 10.5vmin; color: #fca5a5; }
+
+.mid { width: 10vmin; height: 7vmin; border-radius: 4vmin; bottom: 6vmin; font-size: clamp(13px, 4vmin, 18px); }
+.back { left: calc(50% - 12vmin); }
+.start { left: calc(50% + 2vmin); }
+
+/* Setas do direcional. */
+.dpad .pb::before { content: ''; border: 1.6vmin solid transparent; }
+.dpad .up::before { border-bottom-color: currentColor; margin-top: -1.6vmin; }
+.dpad .down::before { border-top-color: currentColor; margin-top: 1.6vmin; }
+.dpad .left::before { border-right-color: currentColor; margin-left: -1.6vmin; }
+.dpad .right::before { border-left-color: currentColor; margin-left: 1.6vmin; }
+.touch .stats { display: none; }
