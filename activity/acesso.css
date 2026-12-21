@@ -187,3 +187,6 @@ kbd { padding: 1px 6px; border-radius: 6px; background: var(--plum-2); box-shado
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+.back { display: inline-block; margin-bottom: 14px; color: var(--haze); font-size: 14px; text-decoration: none; }
+.back:hover { color: var(--lilac); }

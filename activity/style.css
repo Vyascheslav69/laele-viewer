@@ -433,6 +433,21 @@ body.idle { cursor: none; }
 #layout button[aria-pressed='true'] { background: var(--violet); }
 #layout button[aria-pressed='true'] svg { stroke: var(--lilac); }
 
+#remote {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  background: var(--plum);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: box-shadow 0.2s, background 0.2s;
+}
+#remote svg { width: 20px; fill: none; stroke: var(--haze); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; transition: stroke 0.2s; }
+#remote:hover { box-shadow: inset 0 0 0 1px var(--violet); }
+#remote:hover svg { stroke: var(--lilac); }
+
 :focus-visible { outline: 2px solid var(--orchid); outline-offset: 2px; }
 .slot:focus-visible .screen { box-shadow: 0 0 0 2px var(--orchid); }
 
