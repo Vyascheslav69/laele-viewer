@@ -543,6 +543,9 @@ ipcMain.handle('nativo-abrir', (e) => {
   return null;
 });
 
+// Acesso remoto (remoto.js): tela virtual, mouse, teclado e controle pelo laele-remoto.
+const remoto = require('./remoto')({ getWin: () => win, fetchSources, log });
+
 app.whenReady().then(() => {
   // Pelo id direto: sem getSources (que trava a janela) e funciona com a janela que acabou de sair do minimizado.
   session.defaultSession.setDisplayMediaRequestHandler((_, callback) => callback({ video: { id: selectedId, name: selectedId } }));
@@ -585,5 +588,6 @@ app.on('will-quit', () => {
   if (capturing) capture.stop();
   winHelper?.kill();
   stopHelper(); // entrada fechada também faz o ajudante parar, mesmo que o app saia antes dos 2 s
+  remoto.stop(); // tira a tela virtual e solta teclas presas
   log('info', 'app fechado');
 });

@@ -11,6 +11,9 @@
   <body>
     <header class="titlebar">
       <span class="titlebar-name">laele viewer</span>
+      <button id="remote" class="tb-btn tb-small" type="button" title="Acesso remoto" aria-label="Acesso remoto" aria-pressed="false" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4M10 8l3 2-3 2" /></svg>
+      </button>
       <div class="about">
         <button id="about" class="tb-btn tb-small" type="button" title="Versão e atualização" aria-haspopup="dialog" aria-expanded="false" aria-controls="about-panel" aria-label="Versão e atualização">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
@@ -101,6 +104,37 @@
         <span id="toggle-label">Transmitir</span>
       </button>
     </main>
+    <!-- Acesso remoto: outro computador vê a tela deste PC e controla mouse, teclado e controle pelo site. -->
+    <main id="remote-view" class="view" data-state="off" hidden>
+      <header>
+        <h1>Acesso remoto</h1>
+        <p id="remote-status" class="remote-status" role="status">Ligando…</p>
+      </header>
+
+      <section class="remote-code-box">
+        <span class="remote-label">Código de acesso</span>
+        <button id="remote-code" class="remote-code" type="button" title="Copiar o código">--- --- ---</button>
+        <p class="hint">Em outro computador, abra <button id="remote-link" class="link" type="button" title="Copiar o endereço"></button> e digite o código. Ele muda toda vez que o acesso remoto liga.</p>
+      </section>
+
+      <section id="remote-session" class="remote-session" hidden>
+        <span class="dot" aria-hidden="true"></span>
+        <p id="remote-who"></p>
+      </section>
+
+      <section id="remote-drivers" class="remote-drivers" hidden>
+        <p id="drv-tela" class="drv"><span class="drv-name">Tela virtual</span> <span class="drv-state"></span> <button class="link" type="button" data-instalar="tela">Instalar</button></p>
+        <p id="drv-controle" class="drv"><span class="drv-name">Controle de Xbox</span> <span class="drv-state"></span> <button class="link" type="button" data-instalar="controle">Instalar</button></p>
+        <small>Sem a tela virtual, quem conecta vê e controla o monitor principal deste PC. Instalar pede permissão de administrador uma vez.</small>
+      </section>
+
+      <div class="remote-actions">
+        <button id="remote-new" class="secondary" type="button">Novo código</button>
+        <button id="remote-off" class="primary" type="button">Desligar acesso remoto</button>
+      </div>
+    </main>
+
     <script src="renderer.js"></script>
+    <script src="remote.js"></script>
   </body>
 </html>

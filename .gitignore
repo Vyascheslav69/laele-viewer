@@ -9,3 +9,5 @@ server/avisos-pendentes.json
 *.cer
 *.key
 broadcaster/medir/resultados.jsonl
+# drivers do acesso remoto, baixados pelo CI
+broadcaster/drivers/

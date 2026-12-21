@@ -86,7 +86,7 @@ jobs:
         working-directory: broadcaster/nativo
         run: |
           case "$RUNNER_OS" in
-            Windows) cargo build --release -p laele-captura-windows ;;
+            Windows) cargo build --release -p laele-captura-windows -p laele-remoto-windows ;;
             Linux) cargo build --release -p laele-captura-linux ;;
             macOS)
               # Um binário universal (Apple e Intel) serve aos dois dmg.
@@ -98,6 +98,25 @@ jobs:
               ;;
           esac
           ls -l target/release/laele-captura-*
+      # Acesso remoto (Windows): drivers que o app instala quando a pessoa pede (remoto.js, como administrador).
+      # SudoVDA (tela virtual, MIT, assinado) sai do instalador do Apollo; ViGEmBus (controle de Xbox virtual) é o
+      # instalador oficial. Sem eles o acesso remoto ainda funciona, só sem tela virtual ou sem controle.
+      - name: Drivers do acesso remoto (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p drivers/sudovda
+          curl -fsSL -o drivers/vigembus_installer.exe \
+            https://github.com/nefarius/ViGEmBus/releases/download/v1.21.442.0/ViGEmBus_1.21.442_x64_x86_arm64.exe
+          tmp="$RUNNER_TEMP/apollo"; mkdir -p "$tmp"
+          gh release download --repo ClassicOldSong/Apollo --pattern '*.exe' --dir "$tmp"
+          7z x -y -o"$tmp/x" "$tmp"/*.exe > /dev/null
+          src=$(dirname "$(find "$tmp/x" -iname install.bat -path '*sudovda*' | head -1)")
+          cp "$src"/* drivers/sudovda/
+          ls -l drivers drivers/sudovda
       - run: npm run dist
       - name: Anexa o instalador à Release
         shell: bash

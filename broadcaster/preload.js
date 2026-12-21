@@ -21,6 +21,14 @@ contextBridge.exposeInMainWorld('capture', {
   onUpdateProgress: (cb) => ipcRenderer.on('update-progress', (_, pct) => cb(pct)),
   // Ajudante nativo: devolve o motivo quando não há; havendo, a porta chega à página por window.postMessage.
   nativeOpen: () => ipcRenderer.invoke('nativo-abrir'),
+  // Acesso remoto (remoto.js no processo principal): tela virtual, entrada e drivers.
+  remoteStart: () => ipcRenderer.invoke('remoto-ligar'),
+  remoteStop: () => ipcRenderer.invoke('remoto-desligar'),
+  remoteScreen: (largura, altura, fps) => ipcRenderer.invoke('remoto-tela', largura, altura, fps),
+  remoteNoScreen: () => ipcRenderer.invoke('remoto-sem-tela'),
+  remoteInput: (events) => ipcRenderer.send('remoto-entrada', events),
+  remoteInstall: (which) => ipcRenderer.invoke('remoto-instalar', which),
+  onRemoteEvent: (cb) => ipcRenderer.on('remoto-evento', (_, ev) => cb(ev)),
 });
 
 // Uma MessagePort não atravessa o contextBridge: vai para a página como mensagem da própria janela.

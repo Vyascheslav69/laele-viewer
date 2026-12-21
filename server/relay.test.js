@@ -13,7 +13,7 @@ writeFileSync(process.env.PASSWORD_FILE, 'Senha:\nsegredo\n');
 process.env.PORT = '0';
 process.env.DISCORD_BOT_TOKEN = ''; // teste sem conectar ao Discord
 process.env.DISCORD_CLIENT_SECRET = 'segredo-de-teste'; // assina as sessões (o login fica desligado sem o bot)
-const { server, discord: fakeDiscord, makeSession, sessionUser, viewerScopes, canSee, normRoom, ipKey, completeKeyframe } = await import('./relay.js');
+const { server, discord: fakeDiscord, makeSession, sessionUser, viewerScopes, canSee, normRoom, ipKey, completeKeyframe, normRemoteCode } = await import('./relay.js');
 await once(server, 'listening');
 const base = `ws://127.0.0.1:${server.address().port}`;
 
@@ -160,6 +160,85 @@ juan.ws.close();
 const [code] = await once(viewer, 'close');
 assert.equal(code, 4000);
 assert.equal((await publisher('julia')).reply.type, 'ok');
+
+// acesso remoto: o laele viewer recebe um código de 9 números; quem digita no site controla. Um por vez.
+{
+  const host = new WebSocket(`${base}/ws/remote/host`);
+  await once(host, 'open');
+  host.send(JSON.stringify({ name: 'Rita', password: 'segredo' }));
+  const ok = await nextMsg(host);
+  assert.equal(ok.type, 'ok');
+  assert.match(ok.code, /^\d{9}$/);
+  assert.equal(normRemoteCode(`${ok.code.slice(0, 3)} ${ok.code.slice(3, 6)}-${ok.code.slice(6)}`), ok.code);
+  assert.equal(normRemoteCode('12345678'), null);
+  // não aparece na lista de transmissões
+  const { streams: all } = await (await fetch(`http://127.0.0.1:${server.address().port}/streams`)).json();
+  assert.ok(!all.some((s) => s.name === 'Rita'));
+  // o mesmo nome não liga dois acessos remotos
+  {
+    const again = new WebSocket(`${base}/ws/remote/host`);
+    await once(again, 'open');
+    again.send(JSON.stringify({ name: 'rita', password: 'segredo' }));
+    assert.equal((await nextMsg(again)).code, 'conta');
+  }
+  // Fila de mensagens de texto: o "ok" e a config chegam juntas (once perderia a segunda).
+  const join = async (code, ip = '5.5.5.5', extra = {}) => {
+    const ws = new WebSocket(`${base}/ws/remote/join`, { headers: { 'X-Forwarded-For': ip } });
+    const texts = [];
+    let wake = null;
+    ws.on('message', (d, bin) => !bin && (texts.push(JSON.parse(d)), wake?.()));
+    ws.next = async () => {
+      while (!texts.length) await new Promise((r) => (wake = r));
+      return texts.shift();
+    };
+    await once(ws, 'open');
+    ws.send(JSON.stringify({ type: 'hello', code, modo: 'jogo', largura: 1920, altura: 1080, fps: 60, ...extra }));
+    return { ws, reply: await ws.next() };
+  };
+  assert.equal((await join(ok.code === '000000000' ? '000000001' : '000000000')).reply.code, 'codigo');
+  host.send(JSON.stringify({ type: 'config', video: { codec: 'vp8' } }));
+  await new Promise((r) => setTimeout(r, 50));
+  const toHost = nextMsg(host);
+  const ctl = await join(ok.code.replace(/(\d{3})(?=\d)/g, '$1 '));
+  assert.deepEqual(ctl.reply, { type: 'ok', name: 'Rita' });
+  assert.deepEqual(await toHost, { type: 'cliente', modo: 'jogo', largura: 1920, altura: 1080, fps: 60 });
+  assert.equal((await ctl.ws.next()).video.codec, 'vp8'); // config guardada chega logo
+  // um controlador por vez
+  assert.equal((await join(ok.code, '5.5.5.6')).reply.code, 'ocupado');
+  // entrada vai ao laele viewer como veio; outros tipos não passam
+  const inputs = [];
+  host.on('message', (d, bin) => !bin && inputs.push(JSON.parse(d)));
+  ctl.ws.send(JSON.stringify({ type: 'hack', x: 1 }));
+  ctl.ws.send(JSON.stringify({ type: 'in', e: [{ t: 'm', x: 0.5, y: 0.5 }] }));
+  // mídia: delta antes do quadro-chave é descartado
+  const media = [];
+  ctl.ws.on('message', (d, bin) => bin && media.push(d[9]));
+  host.send(frame(1, 1));
+  host.send(frame(0, 2));
+  host.send(frame(2, 3));
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(inputs, [{ type: 'in', e: [{ t: 'm', x: 0.5, y: 0.5 }] }]);
+  assert.deepEqual(media, [2, 3]);
+  // quem controla saiu: o laele viewer fica sabendo
+  ctl.ws.close();
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(inputs.at(-1), { type: 'cliente-saiu' });
+  // código novo: o antigo deixa de valer
+  host.send(JSON.stringify({ type: 'novo-codigo' }));
+  await new Promise((r) => setTimeout(r, 100));
+  const fresh = inputs.at(-1);
+  assert.equal(fresh.type, 'codigo');
+  assert.notEqual(fresh.code, ok.code);
+  assert.equal((await join(ok.code, '5.5.5.7')).reply.code, 'codigo');
+  // 10 códigos errados por IP: bloqueado até com o certo; outro IP entra
+  for (let i = 0; i < 10; i++) assert.equal((await join('111111111', '5.5.5.8')).reply.code, 'codigo');
+  assert.equal((await join(fresh.code, '5.5.5.8')).reply.code, 'bloqueado');
+  const last = await join(fresh.code, '5.5.5.9', { modo: 'normal', fps: 30, largura: 1280, altura: 720 });
+  assert.equal(last.reply.type, 'ok');
+  // o laele viewer desligou: quem controla sai com 4000
+  host.close();
+  assert.equal((await once(last.ws, 'close'))[0], 4000);
+}
 
 // 5 senhas erradas seguidas bloqueiam o IP, até com a senha certa (acertar zera a contagem)
 for (let i = 0; i < 4; i++) assert.equal((await publisher('Bia', 'errada')).reply.code, 'senha');

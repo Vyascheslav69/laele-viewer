@@ -25,6 +25,9 @@ pub struct Fonte {
     pub display_id: Option<String>,
     #[serde(default)]
     pub limites: Option<Limites>,
+    /// Acesso remoto: nome do monitor no Windows ("\\\\.\\DISPLAY5"), o da tela virtual. Vale mais que os limites.
+    #[serde(default)]
+    pub monitor: Option<String>,
 }
 
 impl Fonte {
@@ -46,6 +49,14 @@ pub struct Opcoes {
     pub fps: u32,
     /// Bits por segundo (o app manda a mesma tabela do WebCodecs).
     pub bitrate: u32,
+    /// Desenhar o cursor do mouse na imagem (padrão: sim). O acesso remoto no modo normal manda false: quem controla
+    /// já vê o próprio cursor, sem o atraso da imagem.
+    #[serde(default = "sim")]
+    pub cursor: bool,
+}
+
+fn sim() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -262,6 +273,13 @@ mod testes {
         let Comando::Trocar(o) = c else { panic!() };
         assert_eq!((o.fonte.e_janela(), o.fonte.numero()), (true, Some(132456)));
         assert_eq!(serde_json::from_str::<Comando>(r#"{"cmd":"chave"}"#).unwrap(), Comando::Chave);
+        assert!(o.cursor); // sem "cursor": desenha
+        let c: Comando = serde_json::from_str(
+            r#"{"cmd":"iniciar","fonte":{"id":"screen:9:0","monitor":"\\\\.\\DISPLAY5"},"res":1080,"fps":60,"bitrate":12000000,"cursor":false}"#,
+        )
+        .unwrap();
+        let Comando::Iniciar(o) = c else { panic!() };
+        assert_eq!((o.fonte.monitor.as_deref(), o.cursor), (Some("\\\\.\\DISPLAY5"), false));
     }
 
     #[test]

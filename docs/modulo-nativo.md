@@ -32,6 +32,9 @@ em `broadcaster/nativo`). No instalador ele fica em `resources/nativo/` (electro
 - `fonte.id` é o id do `desktopCapturer` do Electron (a mesma lista de telas e janelas com miniaturas que o app já
   mostra). Janela: `window:<HWND no Windows | CGWindowID no Mac | XID no X11>:0`. Tela: `screen:<n>:0`, e o app manda
   junto o `display_id` e os `limites` da tela (`screen.getAllDisplays()`) para o ajudante achar o monitor.
+- Opcionais (acesso remoto): `fonte.monitor` é o nome GDI da tela (`\\.\DISPLAY3`), que tem prioridade para achar o
+  monitor, por exemplo a tela virtual que o `laele-remoto` acabou de criar; `cursor` (padrão `true`) liga ou desliga o
+  ponteiro no vídeo (no modo de uso normal o ponteiro some do vídeo porque o navegador já desenha o dele).
 - `res` 1080/720/480; o tamanho sai de `comum::caber` (igual ao `fitSize`). `bitrate` vem da tabela do app.
 - Entrada fechada = `parar` (o ajudante nunca fica órfão).
 
@@ -79,3 +82,19 @@ qual caminho está ativo. Variável de ambiente `LAELE_SEM_NATIVO=1` força o We
   `docs/migracao-rust.md`: CPU bem menor, atraso igual ou menor, quadros perdidos iguais ou menos.
 - Regras de sempre: protocolo do relay sem mudança; todas as funções continuam; um commit por mudança, mensagens em
   português; sem tag nem release.
+
+## laele-remoto-windows (acesso remoto)
+
+Outro ajudante (`nativo/remoto`), aberto pelo `remoto.js` só enquanto o acesso remoto está ligado. Entrada e saída em
+JSON por linha.
+
+**Comandos:** `{"cmd":"tela","largura":1920,"altura":1080,"fps":60}` (cria a tela virtual no SudoVDA e a torna
+principal), `{"cmd":"sem-tela"}` (remove e devolve a tela principal de antes), `{"cmd":"in","e":[...]}` (eventos do
+site, abaixo) e `{"cmd":"parar"}`.
+
+**Eventos:** `pronto {tela_virtual, controle}`, `tela {monitor, largura, altura, fps}`, `sem-tela {motivo}`,
+`aviso {texto}`, e `indisponivel` fora do Windows.
+
+**Entrada** (`activity/acesso.js`): `m` x,y de 0 a 1 (mouse absoluto), `r` x,y (relativo, modo jogos),
+`b` b=0..4 d (botões), `w` x,y em 1/120 (roda), `k` c=`KeyboardEvent.code` d (teclado por scancode, ABNT2 incluso),
+`g` i b lx ly rx ry lt rt (controle XInput pelo ViGEmBus), `g-` i (controle desconectado), `solta` (solta tudo).

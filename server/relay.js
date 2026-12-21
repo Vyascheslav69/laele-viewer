@@ -3,10 +3,10 @@
 //   tipo 0 = vídeo quadro-chave, 1 = vídeo delta, 2 = áudio (Opus)
 // Texto (JSON): hello/ok/error na entrada do laele viewer, "config" (codecs) repassado aos espectadores,
 // "viewers" (quantos assistem) para o laele viewer e "ping" (apontar na tela) entre espectadores.
-// Quem pode assistir: ver "quem pode assistir" abaixo.
+// Quem pode assistir: ver "quem pode assistir" abaixo. Acesso remoto (controlar o PC pelo site): ver "acesso remoto".
 import { createServer as createHttp } from 'node:http';
 import { createServer as createHttps } from 'node:https';
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { WebSocketServer } from 'ws';
@@ -299,6 +299,45 @@ export function completeKeyframe(stream, msg) {
 // Tentativas de transmitir por IP (com ou sem sucesso): sem senha, qualquer conta dos servidores do bot pode tentar.
 const publishesPerIp = limiter(30);
 
+// Confere quem quer transmitir ou abrir o acesso remoto: limite por IP, senha e conta do Discord.
+// Devolve { name, owner, call, avatarUrl } ou null (já mandou o erro e fechou a conexão).
+async function checkPublisher(ws, ip, hello) {
+  if (!publishesPerIp.hit(ip)) return send(ws, { type: 'error', code: 'limite' }), ws.close(4029, 'limite'), null;
+  // A senha, se configurada, vale sempre (também com login do Discord); sem senha basta a conta do Discord.
+  if (passwordHash || !discordLogin()) {
+    const pass = tryPassword(ip, hello.password);
+    if (pass !== 'ok') return send(ws, { type: 'error', code: pass }), ws.close(4003, pass), null;
+  }
+  let name = String(hello.name ?? '').trim().slice(0, 32);
+  let call = null;
+  let avatarUrl = null;
+  if (discordLogin()) {
+    // Com login do Discord o nome digitado não vale: ninguém transmite com o nome de outra pessoa.
+    const userId = sessionUser(hello.session);
+    if (!userId) return send(ws, { type: 'error', code: 'sessao' }), ws.close(4003, 'sessão'), null;
+    const who = await discord.member(userId).catch(() => null);
+    if (!who) return send(ws, { type: 'error', code: 'discord' }), ws.close(4003, 'fora dos servidores'), null;
+    name = who.name.trim().slice(0, 32);
+    call = who.channel; // o bot sempre avisa na call em que a pessoa está (só vê calls de servidores)
+    avatarUrl = who.avatar;
+    if (ws.readyState !== ws.OPEN) return null; // desistiu enquanto conferia
+  }
+  if (!name) return send(ws, { type: 'error', code: 'nome-vazio' }), ws.close(4002, 'nome'), null;
+  // owner: conta do Discord vinculada no laele viewer.
+  return { name, owner: sessionUser(hello.session), call, avatarUrl };
+}
+
+// Repassa um pacote de mídia a quem assiste. Atrasado: descarta vídeo até o próximo quadro-chave em vez de acumular.
+function sendMedia(v, kind, data) {
+  if (v?.readyState !== v.OPEN) return;
+  if (kind !== AUDIO) {
+    if (kind === VIDEO_DELTA && v.needKey) return;
+    if (v.bufferedAmount > MAX_BUFFERED) return void (v.needKey = true);
+    if (kind === VIDEO_KEY) v.needKey = false;
+  } else if (v.bufferedAmount > 2 * MAX_BUFFERED) return;
+  v.send(data, { binary: true });
+}
+
 function onPublish(ws, ip) {
   let id = null;
   let stream = null;
@@ -316,29 +355,10 @@ function onPublish(ws, ip) {
       } catch {
         return ws.close(4002, 'hello inválido');
       }
-      if (!publishesPerIp.hit(ip)) return send(ws, { type: 'error', code: 'limite' }), ws.close(4029, 'limite');
-      // A senha, se configurada, vale sempre (também com login do Discord); sem senha basta a conta do Discord.
-      if (passwordHash || !discordLogin()) {
-        const pass = tryPassword(ip, hello.password);
-        if (pass !== 'ok') return send(ws, { type: 'error', code: pass }), ws.close(4003, pass);
-      }
-      let name = String(hello.name ?? '').trim().slice(0, 32);
-      let call = null;
-      let avatarUrl = null;
-      if (discordLogin()) {
-        // Com login do Discord o nome digitado não vale: ninguém transmite com o nome de outra pessoa.
-        const userId = sessionUser(hello.session);
-        if (!userId) return send(ws, { type: 'error', code: 'sessao' }), ws.close(4003, 'sessão');
-        const who = await discord.member(userId).catch(() => null);
-        if (!who) return send(ws, { type: 'error', code: 'discord' }), ws.close(4003, 'fora dos servidores');
-        name = who.name.trim().slice(0, 32);
-        call = who.channel; // o bot sempre avisa na call em que a pessoa está (só vê calls de servidores)
-        avatarUrl = who.avatar;
-        if (ws.readyState !== ws.OPEN) return; // desistiu enquanto conferia
-      }
-      if (!name) return send(ws, { type: 'error', code: 'nome-vazio' }), ws.close(4002, 'nome');
-      // owner: conta do Discord vinculada no laele viewer; a atividade de quem transmite não abre a própria live sozinha.
-      const owner = sessionUser(hello.session);
+      const who = await checkPublisher(ws, ip, hello);
+      if (!who) return;
+      const { name, owner, call, avatarUrl } = who;
+      // A atividade de quem transmite não abre a própria live sozinha (owner).
       // Uma transmissão por conta (o apelido muda de servidor para servidor, então o nome sozinho não garante).
       if (owner && [...streams.values()].some((s) => s.owner === owner)) {
         return send(ws, { type: 'error', code: 'conta' }), ws.close(4009, 'conta já transmitindo');
@@ -384,18 +404,7 @@ function onPublish(ws, ip) {
 
     const kind = data[0];
     if (kind === VIDEO_KEY && stream.avc) data = completeKeyframe(stream, data);
-    for (const v of stream.viewers) {
-      if (v.readyState !== v.OPEN) continue;
-      if (kind !== AUDIO) {
-        if (kind === VIDEO_DELTA && v.needKey) continue;
-        if (v.bufferedAmount > MAX_BUFFERED) {
-          v.needKey = true;
-          continue;
-        }
-        if (kind === VIDEO_KEY) v.needKey = false;
-      } else if (v.bufferedAmount > 2 * MAX_BUFFERED) continue;
-      v.send(data, { binary: true });
-    }
+    for (const v of stream.viewers) sendMedia(v, kind, data);
   });
 
   ws.on('close', () => {
@@ -458,6 +467,145 @@ async function onWatch(ws, id, params, ip) {
   });
 }
 
+/* ---------- acesso remoto ---------- */
+
+// O laele viewer liga o modo "Acesso remoto" e recebe um código de 9 números. Quem digita o código no site
+// (/acesso) vê a tela do PC e controla mouse, teclado e controle. Um controlador por vez; nada disso aparece na
+// lista de transmissões. Quem controla manda texto (JSON) e o relay repassa ao laele viewer sem mexer:
+//   hello  { type: 'hello', code, modo: 'jogo' | 'normal', largura, altura, fps }  (primeira mensagem)
+//   in     { type: 'in', e: [...] }   eventos de entrada (o laele viewer confere cada um)
+//   tela   { type: 'tela', largura, altura }   a janela mudou de tamanho (modo normal)
+//   chave  { type: 'chave' }   pede um quadro-chave
+// O laele viewer manda a mídia no formato de sempre, "config" e avisos ({ type: 'aviso', ... }) para quem controla.
+const remotes = new Map(); // código -> { name, owner, host, client, config, avc, paramSets }
+export const newRemoteCode = () => String(randomInt(0, 1_000_000_000)).padStart(9, '0');
+// "123 456 789", "123-456-789" e "123456789" são o mesmo código.
+export const normRemoteCode = (s) => {
+  const code = String(s ?? '').replace(/\D/g, '');
+  return code.length === 9 ? code : null;
+};
+// 9 números = 1 bilhão de códigos: 10 erros por IP a cada 10 min não dão para chutar.
+const wrongRemoteCodes = limiter(10);
+const REMOTE_MSG = new Set(['in', 'tela', 'chave']);
+const okSize = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
+
+function onRemoteHost(ws, ip) {
+  let code = null;
+  let remote = null;
+  const helloTimer = setTimeout(() => ws.close(4001, 'sem hello'), 5000);
+  let helloSeen = false;
+  const freshCode = () => {
+    do code = newRemoteCode(); while (remotes.has(code));
+    remotes.set(code, remote);
+    return code;
+  };
+  ws.on('message', async (data, isBinary) => {
+    if (!remote) {
+      if (helloSeen) return;
+      helloSeen = true;
+      clearTimeout(helloTimer);
+      let hello;
+      try {
+        hello = JSON.parse(data);
+      } catch {
+        return ws.close(4002, 'hello inválido');
+      }
+      const who = await checkPublisher(ws, ip, hello);
+      if (!who) return;
+      // Um acesso remoto por conta (ou por nome, sem login do Discord).
+      if ([...remotes.values()].some((r) => (who.owner ? r.owner === who.owner : sameName(r.name, who.name)))) {
+        return send(ws, { type: 'error', code: 'conta' }), ws.close(4009, 'acesso remoto já ligado');
+      }
+      remote = { name: who.name, owner: who.owner, host: ws, client: null, config: null };
+      freshCode();
+      console.log(`+ ${who.name} ligou o acesso remoto`);
+      return send(ws, { type: 'ok', code });
+    }
+    if (isBinary) {
+      const kind = data[0];
+      if (kind === VIDEO_KEY && remote.avc) data = completeKeyframe(remote, data);
+      return sendMedia(remote.client, kind, data);
+    }
+    if (data.length > 4096) return;
+    let msg;
+    try {
+      msg = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (msg?.type === 'config') {
+      remote.config = String(data);
+      remote.avc = String(msg.video?.codec).startsWith('avc1');
+      remote.paramSets = null;
+      if (remote.client) remote.client.needKey = true;
+      return remote.client?.send(remote.config);
+    }
+    // Código novo: quem estava controlando sai e o antigo deixa de valer.
+    if (msg?.type === 'novo-codigo') {
+      remotes.delete(code);
+      remote.client?.close(4001, 'código trocado');
+      return send(ws, { type: 'codigo', code: freshCode() });
+    }
+    if (msg?.type === 'aviso' && remote.client) remote.client.send(String(data));
+  });
+  ws.on('close', () => {
+    clearTimeout(helloTimer);
+    if (!remote) return;
+    remotes.delete(code);
+    remote.client?.close(4000, 'fim');
+    console.log(`- ${remote.name} desligou o acesso remoto`);
+  });
+}
+
+function onRemoteJoin(ws, ip) {
+  let remote = null;
+  const helloTimer = setTimeout(() => ws.close(4001, 'sem hello'), 5000);
+  ws.on('message', (data, isBinary) => {
+    if (isBinary || data.length > 2048) return;
+    let msg;
+    try {
+      msg = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (!remote) {
+      if (msg?.type !== 'hello') return;
+      clearTimeout(helloTimer);
+      const key = ipKey(ip);
+      if (wrongRemoteCodes.left(key) <= 0) return send(ws, { type: 'error', code: 'bloqueado' }), ws.close(4003, 'bloqueado');
+      const found = remotes.get(normRemoteCode(msg.code));
+      if (!found) {
+        wrongRemoteCodes.hit(key);
+        return send(ws, { type: 'error', code: 'codigo' }), ws.close(4004, 'código');
+      }
+      const modo = msg.modo === 'jogo' ? 'jogo' : 'normal';
+      const { largura, altura } = msg;
+      const fps = msg.fps === 60 ? 60 : 30;
+      if (!okSize(largura, 320, 7680) || !okSize(altura, 240, 4320)) return ws.close(4002, 'tamanho');
+      if (found.client) return send(ws, { type: 'error', code: 'ocupado' }), ws.close(4009, 'ocupado');
+      remote = found;
+      remote.client = ws;
+      ws.needKey = true;
+      console.log(`  acesso remoto de ${remote.name}: alguém conectou (${modo}, ${largura}x${altura} ${fps} fps)`);
+      send(remote.host, { type: 'cliente', modo, largura, altura, fps });
+      send(ws, { type: 'ok', name: remote.name });
+      if (remote.config) ws.send(remote.config);
+      return;
+    }
+    if (!REMOTE_MSG.has(msg?.type)) return;
+    // Laele viewer engasgado: entrada velha não serve para nada (o mouse andaria sozinho depois).
+    if (remote.host.readyState !== remote.host.OPEN || remote.host.bufferedAmount > 256 * 1024) return;
+    remote.host.send(String(data));
+  });
+  ws.on('close', () => {
+    clearTimeout(helloTimer);
+    if (remote?.client !== ws) return;
+    remote.client = null;
+    send(remote.host, { type: 'cliente-saiu' });
+    console.log(`  acesso remoto de ${remote.name}: desconectou`);
+  });
+}
+
 const handler = (req, res) => {
   const url = new URL(req.url, 'http://relay');
   if (req.method === 'GET' && url.pathname === '/streams') {
@@ -509,7 +657,8 @@ function serveStatic(req, res) {
   const { pathname } = new URL(req.url, 'http://relay');
   let file;
   try {
-    file = join(STATIC_DIR, decodeURIComponent(pathname === '/' ? '/index.html' : pathname));
+    // /acesso: a página do acesso remoto (acesso.html).
+    file = join(STATIC_DIR, decodeURIComponent(pathname === '/' ? '/index.html' : pathname === '/acesso' ? '/acesso.html' : pathname));
   } catch {
     return res.writeHead(400).end();
   }
@@ -530,8 +679,12 @@ const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 })
 server.on('upgrade', (req, socket, head) => {
   const { pathname, searchParams } = new URL(req.url, 'http://relay');
   const watch = pathname.match(/^\/ws\/watch\/([A-Za-z0-9_-]+)$/);
-  if (pathname !== '/ws/publish' && !watch) return socket.destroy();
-  wss.handleUpgrade(req, socket, head, (ws) => (watch ? onWatch(ws, watch[1], searchParams, clientIp(req)) : onPublish(ws, clientIp(req))));
+  const remote = { '/ws/remote/host': onRemoteHost, '/ws/remote/join': onRemoteJoin }[pathname];
+  if (pathname !== '/ws/publish' && !watch && !remote) return socket.destroy();
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    if (watch) onWatch(ws, watch[1], searchParams, clientIp(req));
+    else (remote ?? onPublish)(ws, clientIp(req));
+  });
 });
 
 server.listen(PORT, HOST, () => console.log(`Relay ouvindo em ${TLS ? 'https' : 'http'}://${HOST}:${server.address().port}`));

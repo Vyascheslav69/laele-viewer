@@ -1,7 +1,7 @@
 # laele-captura: ajudante nativo do laele viewer (captura de tela + H.264 por hardware), um crate por sistema.
 # O app abre o executável e conversa pela entrada/saída padrão. Contrato: docs/modulo-nativo.md.
 [workspace]
-members = ["comum", "windows", "macos", "linux"]
+members = ["comum", "windows", "macos", "linux", "remoto"]
 resolver = "2"
 
 [workspace.dependencies]

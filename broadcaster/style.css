@@ -284,3 +284,51 @@ input:disabled { opacity: 0.6; }
 .seg button[aria-checked='true'] { background: var(--violet); color: var(--lilac); }
 .seg button:disabled { cursor: default; }
 .seg button:disabled:not([aria-checked='true']) { opacity: 0.45; }
+
+/* ---------- acesso remoto ---------- */
+
+#remote[aria-pressed='true'] { color: var(--orchid); background: rgb(139 92 246 / 0.18); }
+#remote-view { display: flex; flex-direction: column; }
+#remote-view .remote-actions { margin-top: auto; }
+.remote-status { margin: 6px 0 0; color: var(--haze); min-height: 1.5em; }
+#remote-view[data-state='connected'] .remote-status { color: var(--orchid); }
+#remote-view[data-state='error'] .remote-status { color: #ff9ec0; }
+.remote-code-box { display: grid; gap: 10px; justify-items: start; }
+.remote-label { font-weight: 600; font-size: 14px; color: var(--haze); }
+.remote-code {
+  padding: 14px 20px;
+  font: 600 40px/1 'Unbounded Variable', sans-serif;
+  letter-spacing: 0.1em;
+  font-variant-numeric: tabular-nums;
+  color: var(--lilac);
+  background: var(--plum);
+  border: 1px solid var(--violet);
+  border-radius: 16px;
+  box-shadow: 0 0 40px -10px rgb(139 92 246 / 0.6);
+  cursor: pointer;
+  transition: background 0.2s;
+}
+.remote-code:hover { background: var(--plum-2); }
+.remote-code-box .hint { max-width: 46ch; }
+.remote-code-box .hint .link { font-size: inherit; }
+.remote-session { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 12px; background: rgb(139 92 246 / 0.12); }
+.remote-session p { margin: 0; }
+.remote-session .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 10px #4ade80; }
+.remote-drivers { display: grid; gap: 6px; align-content: start; }
+.drv { display: flex; align-items: baseline; gap: 8px; margin: 0; }
+.drv-name { font-weight: 600; }
+.drv-state { color: var(--haze); font-size: 13px; }
+.drv[data-ok='true'] .link { display: none; }
+.remote-actions { display: grid; grid-template-columns: auto 1fr; gap: 10px; }
+.secondary {
+  padding: 14px 18px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--lilac);
+  background: var(--plum);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.secondary:hover { border-color: var(--violet); }
+.secondary:disabled { opacity: 0.5; cursor: default; }

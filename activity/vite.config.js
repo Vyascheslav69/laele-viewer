@@ -18,6 +18,8 @@ const shared = {
 };
 
 export default defineConfig({
+  // Duas páginas: a atividade (index.html) e o acesso remoto (acesso.html, aberto no navegador em /acesso).
+  build: { rollupOptions: { input: { main: 'index.html', acesso: 'acesso.html' } } },
   // `npm run dev` para mexer no código; `npm start` (build + preview) para usar no Discord.
   server: { ...shared, hmr: false },
   preview: shared,
