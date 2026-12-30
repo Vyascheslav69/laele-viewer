@@ -1,5 +1,5 @@
 #![allow(non_upper_case_globals)] // os nomes dos eventos do Media Foundation
-// Captura (WGC) -> conversor (processador de vídeo do D3D11) -> codificador (MFT de hardware assíncrono), tudo na GPU.
+// Captura (duplicação do DXGI para telas, WGC para janelas) -> conversor (processador de vídeo do D3D11) -> codificador (MFT de hardware assíncrono), tudo na GPU.
 // Uma thread só cuida de tudo: comandos, quadros da captura e eventos do codificador chegam pelo mesmo canal.
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
@@ -17,7 +17,7 @@ use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC};
-use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGIKeyedMutex};
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW};
 use windows::Win32::Media::timeBeginPeriod;
 use windows::Win32::Media::MediaFoundation::*;
@@ -29,20 +29,22 @@ use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
-use crate::{escolher_monitor, Monitor};
+use crate::duplicacao::Duplicacao;
+use crate::{encaixar_ponteiro, escolher_monitor, Monitor};
 
 type Erro = Box<dyn std::error::Error>;
 
-enum Aviso {
+pub enum Aviso {
     Comando(Comando),
     // O número é a geração da captura ou do codificador: avisos de um que já foi trocado são ignorados.
     Quadro(u32),
+    Reserva(u32), // a duplicação de tela parou de vez: seguir pelo WGC
     PedeEntrada(u32),
     TemSaida(u32),
 }
 
 // Os objetos COM do codificador assíncrono são de várias threads; o windows-rs não sabe disso.
-struct Enviavel<T>(T);
+pub struct Enviavel<T>(pub T);
 unsafe impl<T> Send for Enviavel<T> {}
 
 pub fn rodar() -> Result<(), Erro> {
@@ -101,6 +103,7 @@ pub fn rodar() -> Result<(), Erro> {
                     return Ok(());
                 }
                 Some(Aviso::Quadro(g)) => t.quadro(g)?,
+                Some(Aviso::Reserva(g)) => t.reserva(g),
                 Some(Aviso::PedeEntrada(g)) => {
                     if let Some(c) = t.cod.as_mut().filter(|c| c.ger == g) {
                         c.pedidos += 1;
@@ -168,6 +171,29 @@ impl Gpu {
         })
     }
 
+    unsafe fn enumerador(&self, entrada: (u32, u32), saida: (u32, u32), fps: u32) -> Result<ID3D11VideoProcessorEnumerator, Erro> {
+        Ok(self.video.CreateVideoProcessorEnumerator(&D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
+            InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
+            InputFrameRate: DXGI_RATIONAL { Numerator: fps, Denominator: 1 },
+            InputWidth: entrada.0,
+            InputHeight: entrada.1,
+            OutputFrameRate: DXGI_RATIONAL { Numerator: fps, Denominator: 1 },
+            OutputWidth: saida.0,
+            OutputHeight: saida.1,
+            Usage: D3D11_VIDEO_USAGE_OPTIMAL_SPEED,
+        })?)
+    }
+
+    /// O conversor desta placa aceita duas imagens de uma vez, com transparência (a tela e o ponteiro por cima)?
+    unsafe fn desenha_ponteiro(&self) -> Result<(), Erro> {
+        let mut caps = D3D11_VIDEO_PROCESSOR_CAPS::default();
+        self.enumerador((1920, 1080), (1920, 1080), 60)?.GetVideoProcessorCaps(&mut caps)?;
+        if caps.MaxInputStreams < 2 || caps.FeatureCaps & D3D11_VIDEO_PROCESSOR_FEATURE_CAPS_ALPHA_STREAM.0 as u32 == 0 {
+            return Err("a placa de vídeo não desenha o ponteiro no vídeo".into());
+        }
+        Ok(())
+    }
+
     /// O primeiro codificador H.264 de hardware da mesma placa do device (notebook com duas placas: a certa).
     unsafe fn codificador(&self) -> Result<(IMFActivate, String), Erro> {
         let mut atributos = None;
@@ -204,35 +230,29 @@ impl Gpu {
     }
 }
 
-/* ---------- captura (Windows.Graphics.Capture) ---------- */
+/* ---------- captura (duplicação do DXGI ou Windows.Graphics.Capture) ---------- */
 
 struct Captura {
-    pool: Direct3D11CaptureFramePool,
-    sessao: GraphicsCaptureSession,
-    _item: GraphicsCaptureItem,
+    via: Via,
     tamanho: SizeInt32,
     ger: u32,
     origem: Origem,
     sumiu: bool,
 }
 
+enum Via {
+    Dxgi(Duplicacao),
+    Wgc { pool: Direct3D11CaptureFramePool, sessao: GraphicsCaptureSession, _item: GraphicsCaptureItem },
+}
+
+#[derive(Clone, Copy, PartialEq)]
 enum Origem {
     Janela(HWND),
     Monitor(HMONITOR),
 }
 
 impl Origem {
-    unsafe fn existe(&self) -> bool {
-        match *self {
-            Origem::Janela(h) => IsWindow(Some(h)).as_bool(),
-            Origem::Monitor(h) => GetMonitorInfoW(h, &mut MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() }).as_bool(),
-        }
-    }
-}
-
-impl Captura {
-    unsafe fn abrir(gpu: &Gpu, fonte: &Fonte, cursor: bool, ger: u32, tx: &Sender<Aviso>) -> Result<Captura, Erro> {
-        let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+    unsafe fn achar(fonte: &Fonte) -> Result<Origem, Erro> {
         let origem = if fonte.e_janela() {
             Origem::Janela(HWND(fonte.numero().unwrap_or(0) as usize as _))
         } else {
@@ -245,6 +265,37 @@ impl Captura {
         if !origem.existe() {
             return Err(format!("{} não existe mais", fonte.id).into());
         }
+        Ok(origem)
+    }
+
+    unsafe fn existe(&self) -> bool {
+        match *self {
+            Origem::Janela(h) => IsWindow(Some(h)).as_bool(),
+            Origem::Monitor(h) => GetMonitorInfoW(h, &mut MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() }).as_bool(),
+        }
+    }
+}
+
+impl Captura {
+    /// Tela: duplicação do DXGI, para o mouse de quem joga em tela cheia não sumir (duplicacao.rs); WGC se não der.
+    /// O acesso remoto (`fonte.monitor`) fica no WGC: só ele garante a imagem sem o ponteiro numa tela virtual.
+    unsafe fn abrir(gpu: &Gpu, origem: Origem, o: &Opcoes, ger: u32, tx: &Sender<Aviso>) -> Result<Captura, Erro> {
+        if let (Origem::Monitor(h), true, None) = (origem, o.cursor, &o.fonte.monitor) {
+            let aberta = gpu.desenha_ponteiro().and_then(|_| Ok(Duplicacao::abrir(&gpu.device, h, ger, tx)?));
+            match aberta {
+                Ok((d, (w, h))) => {
+                    eprintln!("captura: duplicação de tela (DXGI)");
+                    let tamanho = SizeInt32 { Width: w as i32, Height: h as i32 };
+                    return Ok(Captura { via: Via::Dxgi(d), tamanho, ger, origem, sumiu: false });
+                }
+                Err(e) => eprintln!("captura: WGC, sem a duplicação de tela ({e}); o mouse pode sumir em jogos em tela cheia"),
+            }
+        }
+        Captura::wgc(gpu, origem, o.cursor, ger, tx)
+    }
+
+    unsafe fn wgc(gpu: &Gpu, origem: Origem, cursor: bool, ger: u32, tx: &Sender<Aviso>) -> Result<Captura, Erro> {
+        let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
         let item: GraphicsCaptureItem = match origem {
             Origem::Janela(h) => interop.CreateForWindow(h)?,
             Origem::Monitor(h) => interop.CreateForMonitor(h)?,
@@ -262,14 +313,16 @@ impl Captura {
             Ok(())
         }))?;
         sessao.StartCapture()?;
-        Ok(Captura { pool, sessao, _item: item, tamanho, ger, origem, sumiu: false })
+        Ok(Captura { via: Via::Wgc { pool, sessao, _item: item }, tamanho, ger, origem, sumiu: false })
     }
 }
 
 impl Drop for Captura {
     fn drop(&mut self) {
-        let _ = self.sessao.Close();
-        let _ = self.pool.Close();
+        if let Via::Wgc { pool, sessao, .. } = &self.via {
+            let _ = sessao.Close();
+            let _ = pool.Close();
+        }
     }
 }
 
@@ -301,22 +354,14 @@ struct Conversor {
     enumerador: ID3D11VideoProcessorEnumerator,
     processador: ID3D11VideoProcessor,
     entrada: (u32, u32),
+    saida: (u32, u32),
     saidas: Vec<(ID3D11Texture2D, ID3D11VideoProcessorOutputView)>, // anel: o codificador pode segurar uma enquanto trabalha
     anel: usize,
 }
 
 impl Conversor {
     unsafe fn novo(gpu: &Gpu, entrada: (u32, u32), saida: (u32, u32), fps: u32) -> Result<Conversor, Erro> {
-        let enumerador = gpu.video.CreateVideoProcessorEnumerator(&D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
-            InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
-            InputFrameRate: DXGI_RATIONAL { Numerator: fps, Denominator: 1 },
-            InputWidth: entrada.0,
-            InputHeight: entrada.1,
-            OutputFrameRate: DXGI_RATIONAL { Numerator: fps, Denominator: 1 },
-            OutputWidth: saida.0,
-            OutputHeight: saida.1,
-            Usage: D3D11_VIDEO_USAGE_OPTIMAL_SPEED,
-        })?;
+        let enumerador = gpu.enumerador(entrada, saida, fps)?;
         let processador = gpu.video.CreateVideoProcessor(&enumerador, 0)?;
         // Entrada RGB 0-255; saída BT.709 16-235 (bits: YCbCr_Matrix = 709, Nominal_Range = 16-235).
         gpu.video_ctx.VideoProcessorSetStreamColorSpace(&processador, 0, &D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: 0 });
@@ -350,11 +395,23 @@ impl Conversor {
             )?;
             saidas.push((tex, vista.ok_or("sem vista")?));
         }
-        Ok(Conversor { enumerador, processador, entrada, saidas, anel: 0 })
+        Ok(Conversor { enumerador, processador, entrada, saida, saidas, anel: 0 })
     }
 
-    /// Converte o quadro da captura (só a parte `conteudo`, a textura pode ser maior) numa textura NV12 do anel.
-    unsafe fn converter(&mut self, gpu: &Gpu, textura: &ID3D11Texture2D, conteudo: SizeInt32) -> Result<ID3D11Texture2D, Erro> {
+    unsafe fn vista(&self, gpu: &Gpu, textura: &ID3D11Texture2D) -> Result<Option<ID3D11VideoProcessorInputView>, Erro> {
+        let mut vista = None;
+        gpu.video.CreateVideoProcessorInputView(
+            textura,
+            &self.enumerador,
+            &D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC { ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D, ..Default::default() },
+            Some(&mut vista),
+        )?;
+        Ok(vista)
+    }
+
+    /// Converte o quadro da captura (só a parte `conteudo`, a textura pode ser maior) numa textura NV12 do anel, com o
+    /// `ponteiro` (desenho e posição na tela) por cima, se vier.
+    unsafe fn converter(&mut self, gpu: &Gpu, textura: &ID3D11Texture2D, conteudo: SizeInt32, ponteiro: Option<(&ID3D11Texture2D, i32, i32)>) -> Result<ID3D11Texture2D, Erro> {
         let recorte = RECT {
             left: 0,
             top: 0,
@@ -362,22 +419,31 @@ impl Conversor {
             bottom: conteudo.Height.clamp(1, self.entrada.1 as i32),
         };
         gpu.video_ctx.VideoProcessorSetStreamSourceRect(&self.processador, 0, true, Some(&recorte));
-        let mut vista_entrada = None;
-        gpu.video.CreateVideoProcessorInputView(
-            textura,
-            &self.enumerador,
-            &D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC { ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D, ..Default::default() },
-            Some(&mut vista_entrada),
-        )?;
+        let mut vistas = vec![self.vista(gpu, textura)?];
+        if let Some((desenho, x, y)) = ponteiro {
+            let mut d = D3D11_TEXTURE2D_DESC::default();
+            desenho.GetDesc(&mut d);
+            if let Some((parte, lugar)) = encaixar_ponteiro((x, y), (d.Width, d.Height), self.entrada, self.saida) {
+                let r = |[left, top, right, bottom]: [i32; 4]| RECT { left, top, right, bottom };
+                let ctx = &gpu.video_ctx;
+                ctx.VideoProcessorSetStreamColorSpace(&self.processador, 1, &D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: 0 });
+                ctx.VideoProcessorSetStreamAutoProcessingMode(&self.processador, 1, false);
+                ctx.VideoProcessorSetStreamAlpha(&self.processador, 1, true, 1.0); // sem isso o alfa do desenho é ignorado (quadrado preto)
+                ctx.VideoProcessorSetStreamSourceRect(&self.processador, 1, true, Some(&r(parte)));
+                ctx.VideoProcessorSetStreamDestRect(&self.processador, 1, true, Some(&r(lugar)));
+                vistas.push(self.vista(gpu, desenho)?);
+            }
+        }
         let (tex, vista_saida) = &self.saidas[self.anel];
         self.anel = (self.anel + 1) % self.saidas.len();
-        let fluxo = D3D11_VIDEO_PROCESSOR_STREAM {
-            Enable: true.into(),
-            pInputSurface: std::mem::ManuallyDrop::new(vista_entrada),
-            ..Default::default()
-        };
-        let r = gpu.video_ctx.VideoProcessorBlt(&self.processador, vista_saida, 0, std::slice::from_ref(&fluxo));
-        drop(std::mem::ManuallyDrop::into_inner(fluxo.pInputSurface));
+        let fluxos: Vec<_> = vistas
+            .into_iter()
+            .map(|v| D3D11_VIDEO_PROCESSOR_STREAM { Enable: true.into(), pInputSurface: std::mem::ManuallyDrop::new(v), ..Default::default() })
+            .collect();
+        let r = gpu.video_ctx.VideoProcessorBlt(&self.processador, vista_saida, 0, &fluxos);
+        for f in fluxos {
+            drop(std::mem::ManuallyDrop::into_inner(f.pInputSurface));
+        }
         r?;
         Ok(tex.clone())
     }
@@ -575,7 +641,14 @@ impl Transmissao {
     unsafe fn trocar(&mut self, o: Opcoes) -> Result<(), Erro> {
         self.ger += 1;
         // Sempre abre a captura de novo: o item novo manda logo um quadro, mesmo com a tela parada.
-        match Captura::abrir(&self.gpu, &o.fonte, o.cursor, self.ger, &self.tx) {
+        let aberta = Origem::achar(&o.fonte).and_then(|origem| {
+            // A mesma tela já duplicada: fecha antes, o Windows só aceita uma duplicação dela por processo.
+            if self.captura.as_ref().is_some_and(|c| c.origem == origem && matches!(c.via, Via::Dxgi(_))) {
+                self.captura = None;
+            }
+            Captura::abrir(&self.gpu, origem, &o, self.ger, &self.tx)
+        });
+        match aberta {
             Ok(c) => self.captura = Some(c),
             Err(e) => {
                 comum::erro(&format!("não deu para capturar {}: {e}", o.fonte.id), false);
@@ -598,29 +671,63 @@ impl Transmissao {
         Ok(())
     }
 
+    /// A duplicação de tela não voltou: a mesma tela pelo WGC, com o codificador e a transmissão como estão.
+    unsafe fn reserva(&mut self, ger: u32) {
+        let Some(origem) = self.captura.as_ref().filter(|c| c.ger == ger).map(|c| c.origem) else { return };
+        eprintln!("captura: a duplicação de tela não voltou, seguindo pelo WGC");
+        match Captura::wgc(&self.gpu, origem, true, ger, &self.tx) {
+            Ok(c) => self.captura = Some(c),
+            Err(e) => comum::erro(&format!("a captura da tela parou: {e}"), false),
+        }
+    }
+
     /// Quadro novo da captura: converte para NV12 já (o WGC só manda quadro quando a imagem muda, e o codificador
     /// pode ainda não ter pedido entrada) e manda para o codificador se o ritmo deixa.
     unsafe fn quadro(&mut self, ger: u32) -> Result<(), Erro> {
         let Some(cap) = self.captura.as_mut().filter(|c| c.ger == ger) else { return Ok(()) };
         let Some(cod) = self.cod.as_ref() else { return Ok(()) };
-        let mut ultimo = None;
-        while let Ok(q) = cap.pool.TryGetNextFrame() {
-            ultimo = Some(q);
-        }
-        let Some(q) = ultimo else { return Ok(()) };
-        let conteudo = q.ContentSize()?;
-        let textura: ID3D11Texture2D = q.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface()?;
+        // `q` (WGC) ou a trava (DXGI) seguram a textura até a conversão acabar.
+        let (textura, conteudo, tela, q) = match &cap.via {
+            Via::Dxgi(d) => {
+                let tela = d.tela();
+                let Some(textura) = tela.textura.clone() else { return Ok(()) };
+                (textura, None, Some(tela), None)
+            }
+            Via::Wgc { pool, .. } => {
+                let mut ultimo = None;
+                while let Ok(q) = pool.TryGetNextFrame() {
+                    ultimo = Some(q);
+                }
+                let Some(q) = ultimo else { return Ok(()) };
+                (q.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface()?, Some(q.ContentSize()?), None, Some(q))
+            }
+        };
         let mut d = D3D11_TEXTURE2D_DESC::default();
         textura.GetDesc(&mut d);
+        let conteudo = conteudo.unwrap_or(SizeInt32 { Width: d.Width as i32, Height: d.Height as i32 });
         if self.conversor.as_ref().map(|c| c.entrada) != Some((d.Width, d.Height)) {
             self.conversor = Some(Conversor::novo(&self.gpu, (d.Width, d.Height), cod.tamanho, cod.fps)?);
         }
-        self.ultimo = Some(self.conversor.as_mut().unwrap().converter(&self.gpu, &textura, conteudo)?);
+        let conversor = self.conversor.as_mut().unwrap();
+        let nv12 = match &tela {
+            None => conversor.converter(&self.gpu, &textura, conteudo, None),
+            Some(t) => {
+                let ponteiro = t.ponteiro.as_ref().filter(|_| t.visivel).map(|p| (p, t.x, t.y));
+                let trava = textura.cast::<IDXGIKeyedMutex>()?;
+                trava.AcquireSync(0, u32::MAX)?;
+                let r = conversor.converter(&self.gpu, &textura, conteudo, ponteiro);
+                trava.ReleaseSync(0)?;
+                r
+            }
+        };
+        self.ultimo = Some(nv12?);
         self.novo = true;
         drop(q);
         if conteudo != cap.tamanho {
-            // Janela mudou de tamanho: pool do tamanho novo; a saída fica igual, reescalada (como o WebCodecs).
-            cap.pool.Recreate(&self.gpu.d3d, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, conteudo)?;
+            // Janela ou tela mudou de tamanho: pool do tamanho novo; a saída fica igual, reescalada (como o WebCodecs).
+            if let Via::Wgc { pool, .. } = &cap.via {
+                pool.Recreate(&self.gpu.d3d, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, conteudo)?;
+            }
             cap.tamanho = conteudo;
         }
         self.enviar(false)

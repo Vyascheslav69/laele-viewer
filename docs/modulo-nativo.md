@@ -10,7 +10,7 @@ volta ao WebCodecs. Não depende da versão do Electron.
 | Pasta | O quê | Quem mexe |
 | --- | --- | --- |
 | `broadcaster/nativo/comum` | comandos, saída, ritmo, SPS/PPS, `caber` (com testes) | ninguém sem combinar (é o contrato) |
-| `broadcaster/nativo/windows` | WGC + D3D11 (BGRA→NV12) + Media Foundation (NVENC/QSV/AMF); base: `spike/captura-windows` | agente Windows |
+| `broadcaster/nativo/windows` | duplicação do DXGI (telas) ou WGC (janelas) + D3D11 (BGRA→NV12) + Media Foundation (NVENC/QSV/AMF); base: `spike/captura-windows` | agente Windows |
 | `broadcaster/nativo/macos` | ScreenCaptureKit + VideoToolbox | agente Mac |
 | `broadcaster/nativo/linux` | PipeWire/portal ou X11 + VA-API/NVENC | agente Linux |
 | `broadcaster/` (main.js, renderer.js, preload.js, package.json) e `.github/workflows/` | abrir o ajudante, repassar ao relay, voltar ao WebCodecs, empacotar | agente Electron |
@@ -63,6 +63,11 @@ em `broadcaster/nativo`). No instalador ele fica em `resources/nativo/` (electro
   Main (`avc1.4D402A`) ou Baseline (`avc1.42E02A`); o `codec` do evento diz qual.
 - Troca de fonte/qualidade ao vivo e janela que muda de tamanho (reescala para caber, sem cair).
 - Janela fechada ou fonte que sumiu: `erro` com `fatal: false` e continua repetindo o último quadro; o app decide.
+- Windows, mouse de quem transmite: o WGC ligado troca o ponteiro de hardware por um desenhado na imagem, e em alguns
+  jogos em tela cheia ele some para quem joga (desligar o cursor na captura não resolve). Por isso **telas** usam a
+  duplicação do DXGI, com o ponteiro desenhado só no vídeo. O WGC fica para janelas, para o acesso remoto e de reserva
+  (tela girada, tela em outra placa de vídeo, duplicação que não volta); o log diz qual está em uso. Compartilhando a
+  **janela** do jogo o mouse ainda pode sumir: nesse caso, compartilhar a tela.
 - Sem som: o som continua no app como hoje (Windows/Linux pelo `loopback-capture`; Mac sem som).
 - Só H.264. Quando alguém pede VP8 (`evitar-h264`), o app usa o WebCodecs.
 
